@@ -1,0 +1,6 @@
+# 文本文件在仓库中统一为 LF，检出时按平台转换
+* text=auto
+
+# 批处理文件必须保持 CRLF，否则 cmd 可能解析出错
+*.cmd text eol=crlf
+*.bat text eol=crlf
