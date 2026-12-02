@@ -20,7 +20,7 @@ namespace ClaudePacProxy
         /// <summary>
         /// 程序版本号
         /// </summary>
-        public const string AppVersion = "1.0.0";
+        public const string AppVersion = "1.1.0";
 
         /// <summary>
         /// 单实例互斥量名称（同一用户只允许运行一个实例）
