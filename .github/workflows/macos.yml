@@ -46,24 +46,23 @@ jobs:
       - name: 集成测试（macOS，arm64）
         run: bash mac/tests/ci-test.sh out/osx-arm64/claude-pac-proxy
 
+      # 文件名不带版本号，README 里可以用 releases/latest/download/<文件名> 这样的固定链接
       - name: 打包
         run: |
-          VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' mac/ClaudePacProxy.Mac.csproj | head -1)
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           for arch in arm64 x64; do
             dir=pkg/claude-pac-proxy-macos-$arch
             mkdir -p "$dir"
             cp out/osx-$arch/claude-pac-proxy README.md LICENSE "$dir/"
-            tar -C pkg -czf "claude-pac-proxy-v$VERSION-macos-$arch.tar.gz" "claude-pac-proxy-macos-$arch"
+            tar -C pkg -czf "claude-pac-proxy-macos-$arch.tar.gz" "claude-pac-proxy-macos-$arch"
           done
-          shasum -a 256 claude-pac-proxy-v*-macos-*.tar.gz > SHA256SUMS-macos.txt
+          shasum -a 256 claude-pac-proxy-macos-*.tar.gz > SHA256SUMS-macos.txt
           cat SHA256SUMS-macos.txt
 
       - uses: actions/upload-artifact@v7
         with:
           name: claude-pac-proxy-macos
           path: |
-            claude-pac-proxy-v*-macos-*.tar.gz
+            claude-pac-proxy-macos-*.tar.gz
             SHA256SUMS-macos.txt
 
       - name: 附加到 Release（仅标签）
@@ -72,4 +71,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "macOS 版文件由 CI 自动附加。"
-          gh release upload "$GITHUB_REF_NAME" claude-pac-proxy-v*-macos-*.tar.gz SHA256SUMS-macos.txt --clobber
+          gh release upload "$GITHUB_REF_NAME" claude-pac-proxy-macos-*.tar.gz SHA256SUMS-macos.txt --clobber
