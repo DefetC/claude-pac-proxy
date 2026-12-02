@@ -53,7 +53,7 @@ Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
 | PAC 本地缓存（PAC 地址下载不到时用上一份） | ✔ | ✔ |
 | PAC 走不通时阻断连接、不直连，并弹出提醒 | ✔ | ✔ |
 | 上游代理：HTTP 代理（PAC 中的 `PROXY`） | ✔ | ✔ |
-| 上游代理：SOCKS 代理（按 SOCKS5 连接，不带认证） | 部分支持：`SOCKS host:port` 写法可用；`SOCKS5`、`SOCKS4` 写法在较新的 Windows 11 上会被系统的 WinHTTP 丢掉，按“没有可用路线”阻断 | ✔（`SOCKS`、`SOCKS5` 写法都可以） |
+| 上游代理：SOCKS 代理（按 SOCKS5 连接，不带认证） | 部分支持：`SOCKS host:port` 写法可用；`SOCKS5`、`SOCKS4` 写法在较新的 Windows 11 上会被系统的 WinHTTP 丢掉，按“没有可用路线”阻断 | ✔（`SOCKS`、`SOCKS4`、`SOCKS5` 写法都可以） |
 | **接管 Claude Code**（托管策略）<br>生效范围：桌面版的 Code 会话 + CLI + IDE 插件，**推荐** | ✔ | ✔（开关时需要输入一次管理员密码） |
 | **接管 Claude 桌面版全部流量**（桌面版代理策略）<br>生效范围：桌面版的聊天页、Cowork、Code 会话，不含 CLI | ✔ | 暂不支持 |
 | **只接管 CLI**（写入用户设置 `settings.json`）<br>生效范围：CLI + IDE 插件，不含桌面版 | ✔ | ✔ |
@@ -260,7 +260,7 @@ rm -rf ~/.claude-pac-proxy
 ## 已知限制
 
 - SOCKS 上游代理只支持“无需认证”的 SOCKS5；要求用户名密码的 SOCKS 代理、只支持 SOCKS4 的代理连不上（开启阻止时按“代理连不上”阻断）。HTTP 上游代理同样不处理用户名密码认证（`407`）。
-- Windows：PAC 交给系统的 WinHTTP 执行。较新的 Windows 11（实测 build 26300）只认得 `SOCKS host:port` 写法，会丢掉 `SOCKS5`、`SOCKS4` 写法；PAC 只给了这类写法的地址会按“没有可用路线”处理（开启阻止时阻断，不直连），同时还写了 `PROXY` 或 `DIRECT` 的，按剩下的条目走。据第三方测试，Windows 10 会保留这类写法，本工具也能识别（未在 Windows 10 上实测）。macOS 没有这个限制。
+- Windows：PAC 交给系统的 WinHTTP 执行。较新的 Windows 11（实测 build 26300）只认得 `SOCKS host:port` 写法，会丢掉 `SOCKS5`、`SOCKS4` 写法；PAC 只给了这类写法的地址会按“没有可用路线”处理（开启阻止时阻断，不直连），同时还写了 `PROXY` 或 `DIRECT` 的，按剩下的条目走。据第三方测试，Windows 10 会保留这类写法，本工具也能识别（未在 Windows 10 上实测）。macOS 的 CFNetwork 同样只认得 `SOCKS`，macOS 版在执行前给脚本追加一小段包装代码（`PacScriptWrapper`），把 `SOCKS4`、`SOCKS5` 改写成 `SOCKS`，所以没有这个限制。
 - 普通 HTTP 请求每个连接只转发一个请求（统一改为 `Connection: close`）；HTTPS 隧道不受影响。
 - Windows：「自动检测设置」（WPAD）在公司网络之外可能会超时，本工具在后台检测并缓存结果，不会阻塞请求。
 - 程序没有正式的代码签名：Windows 可能被 SmartScreen 提示；macOS 版只有临时签名，未经 Apple 公证。

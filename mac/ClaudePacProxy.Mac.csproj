@@ -52,6 +52,7 @@
     <Compile Include="../src/LocalProxyServer.cs" Link="Shared/LocalProxyServer.cs" />
     <Compile Include="../src/PacCacheFiles.cs" Link="Shared/PacCacheFiles.cs" />
     <Compile Include="../src/PacDownloader.cs" Link="Shared/PacDownloader.cs" />
+    <Compile Include="../src/PacScriptWrapper.cs" Link="Shared/PacScriptWrapper.cs" />
     <Compile Include="../src/ProxyEnvJson.cs" Link="Shared/ProxyEnvJson.cs" />
     <Compile Include="../src/ProxyKind.cs" Link="Shared/ProxyKind.cs" />
     <Compile Include="../src/ProxyRoute.cs" Link="Shared/ProxyRoute.cs" />

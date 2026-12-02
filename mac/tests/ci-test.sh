@@ -73,6 +73,7 @@ stop_pac_server() { [ -n "${PAC_PID}" ] && kill "${PAC_PID}" 2>/dev/null; wait "
 
 # 启动两个测试用 SOCKS5 服务：一个无需认证（记录每个连接请求），一个要求认证
 start_socks_servers() {
+  : >"${SOCKS_LOG}"
   python3 "${SCRIPT_DIR}/socks5_test_server.py" "${SOCKS_PORT}" "${SOCKS_LOG}" >/dev/null 2>&1 &
   SOCKS_PIDS="$!"
   python3 "${SCRIPT_DIR}/socks5_test_server.py" "${SOCKS_AUTH_PORT}" "${WORK}/socks5-auth.log" --require-auth >/dev/null 2>&1 &
@@ -126,6 +127,8 @@ function FindProxyForURL(url, host) {
   if (host == "multi.example.org") return "PROXY 10.255.255.1:3128; PROXY 10.255.255.2:8080; DIRECT";
   if (host == "www.example.org") return "SOCKS5 127.0.0.1:18971";
   if (host == "www.example.net") return "SOCKS 127.0.0.1:18971";
+  if (host == "socks4.example.org") return "SOCKS4 127.0.0.1:18971";
+  if (host == "socks-lower.example.org") return "socks5 127.0.0.1:18971";
   if (host == "socks-dead.example.org") return "SOCKS5 127.0.0.1:9";
   if (host == "socks-auth.example.org") return "SOCKS5 127.0.0.1:18972";
   if (host == "socks-then-direct.example.org") return "SOCKS5 127.0.0.1:9; DIRECT";
@@ -170,6 +173,8 @@ section "SOCKS 代理"
 start_socks_servers && pass "测试用 SOCKS5 服务已启动" || fail "测试用 SOCKS5 服务没有启动"
 expect_contains "resolve：SOCKS5 写法" "$("${BIN}" resolve https://www.example.org/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
 expect_contains "resolve：SOCKS 写法" "$("${BIN}" resolve https://www.example.net/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
+expect_contains "resolve：SOCKS4 写法（按 SOCKS5 连接）" "$("${BIN}" resolve https://socks4.example.org/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
+expect_contains "resolve：小写 socks5 写法" "$("${BIN}" resolve https://socks-lower.example.org/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
 expect_contains "resolve：SOCKS 之后的 DIRECT 保留" "$("${BIN}" resolve https://socks-then-direct.example.org/ 2>&1)" "SOCKS5 127.0.0.1:9; DIRECT"
 expect_contains "resolve：只有不认得的写法 → 没有可用路线" "$("${BIN}" resolve https://bogus.example.org/ 2>&1)" "没有给出本程序能用的路线"
 START=$(socks_log_lines)

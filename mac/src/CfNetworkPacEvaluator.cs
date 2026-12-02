@@ -8,6 +8,7 @@ namespace ClaudePacProxy
 {
     /// <summary>
     /// 用 macOS 自带的 CFNetwork 执行 PAC 脚本，把结果转成候选路线（直连、HTTP 代理、SOCKS 代理）。
+    /// CFNetwork 只认得“SOCKS host:port”，执行前用 PacScriptWrapper 把 SOCKS4、SOCKS5 写法改写成 SOCKS。
     /// 同一时间只执行一个脚本（CFNetwork 的脚本引擎不保证并发安全），单次执行有超时，防止脚本死循环卡住请求。
     /// 本程序不支持的类型会被跳过并记下来；一条可用路线都没有时返回空列表，由调用方按“PAC 走不通”处理。
     /// </summary>
@@ -128,7 +129,8 @@ namespace ClaudePacProxy
             IntPtr proxies = IntPtr.Zero;
             try
             {
-                cfScript = CoreFoundationInterop.CreateString(script);
+                // CFNetwork 只认得 SOCKS 写法，先把 SOCKS4、SOCKS5 写法改写成 SOCKS
+                cfScript = CoreFoundationInterop.CreateString(PacScriptWrapper.Wrap(script));
                 cfUrlString = CoreFoundationInterop.CreateString(url);
                 cfUrl = CoreFoundationInterop.CFURLCreateWithString(IntPtr.Zero, cfUrlString, IntPtr.Zero);
                 if (cfUrl == IntPtr.Zero)
