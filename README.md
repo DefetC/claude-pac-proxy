@@ -4,6 +4,18 @@
 
 > 本项目与 Anthropic 无关，不是官方工具。它只修改当前用户的注册表策略和 Claude Code 用户设置，随时可以一键恢复。
 
+## 下载
+
+到 [Releases 页面](https://github.com/DefetC/claude-pac-proxy/releases/latest) 下载最新版本：
+
+| 文件 | 说明 |
+|---|---|
+| `ClaudePacProxy-vX.Y.Z-win-x64.zip` | **推荐**：程序 + `恢复默认.cmd` + README + LICENSE，解压即用 |
+| `ClaudePacProxy.exe` | 只有程序本身，下载后直接双击运行 |
+| `SHA256SUMS.txt` | 上面两个文件的 SHA-256 校验值 |
+
+运行环境：Windows 10 / 11（自带 .NET Framework 4.8），64 位，普通用户权限即可，无需安装。exe 没有代码签名，第一次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，点「更多信息 → 仍要运行」即可；也可以按下文自行编译。
+
 ## 解决什么问题
 
 公司或学校网络常用 PAC（代理自动配置脚本）按域名分流：AI 网站走一个代理，海外网站走另一个代理，内网直连。浏览器会对每个请求执行 PAC，但 Claude 桌面应用的 Code 会话不会：
@@ -64,7 +76,7 @@ Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
 
 ## 使用
 
-1. 双击 `bin\ClaudePacProxy.exe`，任务栏右下角出现带字母 **P** 的圆形图标，左键或右键单击打开菜单。
+1. 双击 `ClaudePacProxy.exe`（下载的 zip 包和自行编译的产物都在 `bin\` 下），任务栏右下角出现带字母 **P** 的圆形图标，左键或右键单击打开菜单。
 2. 「Claude 的 PAC 规则 → 编辑脚本地址…」，填写你的 PAC 地址（例如 `http://pac.example.com/proxy.pac`），可以点「测试」检查能否下载。
 3. 勾选「接管 Claude Code（托管策略）」，按提示重启 Claude 桌面版。
 4. 需要时勾选「开机自启」。
@@ -130,7 +142,7 @@ Windows 代理设置 ▸     使用设置脚本、自动检测设置、编辑脚
 
 - 在菜单中取消勾选某种接管方式：恢复为接管前的原值。
 - 菜单「退出」：撤销所有接管，但记住选择，下次启动时自动恢复。
-- 双击 `恢复默认.cmd`：结束本工具，清除三种接管方式写入的内容及备份，并关闭配置中的接管。Windows 代理设置不做改动。
+- 双击 `恢复默认.cmd`（只下载了 exe 时，运行 `ClaudePacProxy.exe --restore`，效果相同）：结束本工具，清除三种接管方式写入的内容及备份，并关闭配置中的接管。Windows 代理设置不做改动。
 
 卸载：先运行 `恢复默认.cmd`，再关闭「开机自启」，最后删除程序目录和 `%USERPROFILE%\.claude-pac-proxy`。
 
