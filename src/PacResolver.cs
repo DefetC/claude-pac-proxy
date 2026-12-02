@@ -18,7 +18,7 @@ namespace ClaudePacProxy
     /// @author Yukun Bo
     /// @date 2026/11/20
     /// </remarks>
-    public class PacResolver : IDisposable
+    public class PacResolver : IDisposable, IRouteResolver
     {
         /// <summary>
         /// WinHTTP 错误码：无法下载 PAC 脚本

@@ -48,7 +48,7 @@ namespace ClaudePacProxy
         /// <summary>
         /// 路线判定器
         /// </summary>
-        private readonly PacResolver resolver;
+        private readonly IRouteResolver resolver;
 
         /// <summary>
         /// 运行统计
@@ -93,7 +93,7 @@ namespace ClaudePacProxy
         /// <summary>
         /// 构造本地代理
         /// </summary>
-        public LocalProxyServer(PacResolver resolver, ProxyStats stats, BlockMonitor blockMonitor, Func<bool> fallbackDirectProvider, Func<bool> blockWhenPacFailsProvider)
+        public LocalProxyServer(IRouteResolver resolver, ProxyStats stats, BlockMonitor blockMonitor, Func<bool> fallbackDirectProvider, Func<bool> blockWhenPacFailsProvider)
         {
             this.resolver = resolver;
             this.stats = stats;

@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace ClaudePacProxy
@@ -19,11 +16,6 @@ namespace ClaudePacProxy
     /// </remarks>
     public class PacCacheStore : IDisposable
     {
-        /// <summary>
-        /// 合法缓存文件名的格式（40 位十六进制 + .pac），防止通过缓存服务读取其他文件
-        /// </summary>
-        private static readonly Regex CacheFileNamePattern = new Regex("^[0-9a-f]{40}\\.pac$", RegexOptions.Compiled);
-
         /// <summary>
         /// 保护刷新状态的锁
         /// </summary>
@@ -59,8 +51,8 @@ namespace ClaudePacProxy
         {
             get
             {
-                // PAC 本地缓存目录名
-                return Path.Combine(AppConstants.DataDirectory, AppConstants.PacCacheDirectoryName);
+                // PAC 本地缓存目录
+                return PacCacheFiles.CacheDirectory;
             }
         }
 
@@ -73,7 +65,7 @@ namespace ClaudePacProxy
             {
                 return;
             }
-            string key = NormalizeKey(pacUrl);
+            string key = PacCacheFiles.NormalizeKey(pacUrl);
             lock (stateLock)
             {
                 DateTime due;
@@ -99,7 +91,7 @@ namespace ClaudePacProxy
         /// </summary>
         public string GetLocalUrl(string pacUrl)
         {
-            string path = GetCacheFilePath(pacUrl);
+            string path = PacCacheFiles.GetCacheFilePath(pacUrl);
             if (!File.Exists(path))
             {
                 return null;
@@ -116,12 +108,7 @@ namespace ClaudePacProxy
         /// </summary>
         public DateTime? GetCacheTime(string pacUrl)
         {
-            string path = GetCacheFilePath(pacUrl);
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-            return File.GetLastWriteTime(path);
+            return PacCacheFiles.GetCacheTime(pacUrl);
         }
 
         /// <summary>
@@ -147,7 +134,7 @@ namespace ClaudePacProxy
             {
                 AppLogger.Error("更新 PAC 本地缓存失败（保留原有缓存）：" + pacUrl, ex);
             }
-            string key = NormalizeKey(pacUrl);
+            string key = PacCacheFiles.NormalizeKey(pacUrl);
             lock (stateLock)
             {
                 refreshing.Remove(key);
@@ -168,19 +155,7 @@ namespace ClaudePacProxy
                 AppLogger.Warn("下载到的内容不是 PAC 脚本，保留原有缓存：" + pacUrl + "（HTTP " + statusCode + "，" + content.Length + " 字节）");
                 return false;
             }
-            Directory.CreateDirectory(CacheDirectory);
-            string path = GetCacheFilePath(pacUrl);
-            string tempPath = path + ".tmp";
-            File.WriteAllBytes(tempPath, content);
-            if (File.Exists(path))
-            {
-                // 原子替换，缓存服务读取时不会读到写了一半的文件
-                File.Replace(tempPath, path, null);
-            }
-            else
-            {
-                File.Move(tempPath, path);
-            }
+            string path = PacCacheFiles.Save(pacUrl, content);
             AppLogger.Info("已更新 PAC 本地缓存：" + pacUrl + " → " + path + "（" + content.Length + " 字节）");
             return true;
         }
@@ -190,50 +165,7 @@ namespace ClaudePacProxy
         /// </summary>
         private byte[] ReadCacheFile(string fileName)
         {
-            if (!CacheFileNamePattern.IsMatch(fileName))
-            {
-                return null;
-            }
-            string path = Path.Combine(CacheDirectory, fileName);
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-            return File.ReadAllBytes(path);
-        }
-
-        /// <summary>
-        /// 脚本地址对应的缓存文件完整路径
-        /// </summary>
-        private static string GetCacheFilePath(string pacUrl)
-        {
-            // PAC 本地缓存文件扩展名
-            return Path.Combine(CacheDirectory, ComputeHash(NormalizeKey(pacUrl)) + AppConstants.PacCacheFileExtension);
-        }
-
-        /// <summary>
-        /// 统一地址写法（去掉首尾空白并转小写），与地址记录的比较规则一致
-        /// </summary>
-        private static string NormalizeKey(string pacUrl)
-        {
-            return pacUrl.Trim().ToLowerInvariant();
-        }
-
-        /// <summary>
-        /// 计算文本的 SHA-1（40 位小写十六进制）
-        /// </summary>
-        private static string ComputeHash(string text)
-        {
-            using (SHA1 sha1 = SHA1.Create())
-            {
-                byte[] hash = sha1.ComputeHash(Encoding.UTF8.GetBytes(text));
-                StringBuilder builder = new StringBuilder(hash.Length * 2);
-                foreach (byte value in hash)
-                {
-                    builder.Append(value.ToString("x2"));
-                }
-                return builder.ToString();
-            }
+            return PacCacheFiles.ReadByFileName(fileName);
         }
     }
 }

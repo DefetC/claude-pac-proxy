@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Web.Script.Serialization;
 
 namespace ClaudePacProxy
 {
@@ -34,7 +33,7 @@ namespace ClaudePacProxy
             try
             {
                 string json = File.ReadAllText(path, FileEncoding);
-                AppConfig config = new JavaScriptSerializer().Deserialize<AppConfig>(json);
+                AppConfig config = JsonCodec.Deserialize<AppConfig>(json);
                 if (config != null)
                 {
                     config.Normalize();
@@ -57,7 +56,7 @@ namespace ClaudePacProxy
             try
             {
                 Directory.CreateDirectory(AppConstants.DataDirectory);
-                string json = JsonFormatter.Indent(new JavaScriptSerializer().Serialize(config));
+                string json = JsonFormatter.Indent(JsonCodec.Serialize(config));
                 File.WriteAllText(AppConstants.ConfigFilePath, json, FileEncoding);
             }
             catch (Exception ex)

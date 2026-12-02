@@ -1,0 +1,75 @@
+# macOS 版：编译（Apple 芯片与 Intel）、在 macOS 上运行集成测试、打包上传
+# 打标签 v* 时把打包结果附加到同名 Release（Windows 版的文件由发布者另行上传）
+name: macOS
+
+on:
+  push:
+    branches: [main, "mac-*"]
+    tags: ["v*"]
+    paths:
+      - "mac/**"
+      - "src/**"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "mac/**"
+      - "src/**"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-package:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: 编译单文件可执行程序（arm64 与 x64）
+        run: |
+          for arch in arm64 x64; do
+            dotnet publish mac/ClaudePacProxy.Mac.csproj -c Release -r osx-$arch -o out/osx-$arch
+            codesign --force --sign - out/osx-$arch/claude-pac-proxy
+            codesign --verify out/osx-$arch/claude-pac-proxy
+            file out/osx-$arch/claude-pac-proxy
+          done
+
+      - name: 集成测试（macOS，arm64）
+        run: bash mac/tests/ci-test.sh out/osx-arm64/claude-pac-proxy
+
+      - name: 打包
+        run: |
+          VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' mac/ClaudePacProxy.Mac.csproj | head -1)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          for arch in arm64 x64; do
+            dir=pkg/claude-pac-proxy-macos-$arch
+            mkdir -p "$dir"
+            cp out/osx-$arch/claude-pac-proxy README.md LICENSE "$dir/"
+            tar -C pkg -czf "claude-pac-proxy-v$VERSION-macos-$arch.tar.gz" "claude-pac-proxy-macos-$arch"
+          done
+          shasum -a 256 claude-pac-proxy-v*-macos-*.tar.gz > SHA256SUMS-macos.txt
+          cat SHA256SUMS-macos.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: claude-pac-proxy-macos
+          path: |
+            claude-pac-proxy-v*-macos-*.tar.gz
+            SHA256SUMS-macos.txt
+
+      - name: 附加到 Release（仅标签）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "macOS 版文件由 CI 自动附加。"
+          gh release upload "$GITHUB_REF_NAME" claude-pac-proxy-v*-macos-*.tar.gz SHA256SUMS-macos.txt --clobber

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using System.Web.Script.Serialization;
 
 namespace ClaudePacProxy
 {
@@ -40,7 +39,7 @@ namespace ClaudePacProxy
             // 原值内容
             backup[ValueKey] = value ?? string.Empty;
             Directory.CreateDirectory(AppConstants.DataDirectory);
-            File.WriteAllText(path, JsonFormatter.Indent(new JavaScriptSerializer().Serialize(backup)), FileEncoding);
+            File.WriteAllText(path, JsonFormatter.Indent(JsonCodec.Serialize(backup)), FileEncoding);
         }
 
         /// <summary>
@@ -49,7 +48,7 @@ namespace ClaudePacProxy
         public static string Load(string path)
         {
             string json = File.ReadAllText(path, FileEncoding);
-            Dictionary<string, object> backup = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+            Dictionary<string, object> backup = JsonCodec.DeserializeObject(json) as Dictionary<string, object>;
             if (backup == null)
             {
                 throw new InvalidDataException("备份文件内容无效：" + path);

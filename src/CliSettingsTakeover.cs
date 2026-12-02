@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Web.Script.Serialization;
 
 namespace ClaudePacProxy
 {
@@ -287,7 +286,7 @@ namespace ClaudePacProxy
             {
                 return null;
             }
-            Dictionary<string, object> backup = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, FileEncoding)) as Dictionary<string, object>;
+            Dictionary<string, object> backup = JsonCodec.DeserializeObject(File.ReadAllText(path, FileEncoding)) as Dictionary<string, object>;
             if (backup == null)
             {
                 throw new InvalidDataException("备份文件内容无效：" + path);
@@ -302,7 +301,7 @@ namespace ClaudePacProxy
         {
             Directory.CreateDirectory(AppConstants.DataDirectory);
             // 用户设置备份文件
-            File.WriteAllText(AppConstants.CliSettingsBackupFilePath, JsonFormatter.Indent(new JavaScriptSerializer().Serialize(backup)), FileEncoding);
+            File.WriteAllText(AppConstants.CliSettingsBackupFilePath, JsonFormatter.Indent(JsonCodec.Serialize(backup)), FileEncoding);
         }
 
         /// <summary>

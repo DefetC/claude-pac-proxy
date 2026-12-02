@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 
 namespace ClaudePacProxy
 {
@@ -65,7 +64,7 @@ namespace ClaudePacProxy
             }
             try
             {
-                return new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                return JsonCodec.DeserializeObject(json) as Dictionary<string, object>;
             }
             catch (Exception ex)
             {
@@ -79,7 +78,7 @@ namespace ClaudePacProxy
         /// </summary>
         public static string Serialize(Dictionary<string, object> settings)
         {
-            return new JavaScriptSerializer().Serialize(settings);
+            return JsonCodec.Serialize(settings);
         }
 
         /// <summary>

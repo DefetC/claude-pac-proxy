@@ -63,6 +63,26 @@ namespace ClaudePacProxy
         private DateTime lastAlertAt = DateTime.MinValue;
 
         /// <summary>
+        /// 提醒正文末尾的排查建议（Windows 版可点击通知打开日志，macOS 版提示用命令查看日志）
+        /// </summary>
+        private readonly string alertHint;
+
+        /// <summary>
+        /// 使用默认排查建议构造
+        /// </summary>
+        public BlockMonitor()
+            : this(AppConstants.BlockAlertHint)
+        {
+        }
+
+        /// <summary>
+        /// 使用指定的排查建议构造
+        /// </summary>
+        public BlockMonitor(string alertHint)
+        {
+            this.alertHint = alertHint;
+        }
+        /// <summary>
         /// 累计阻止次数
         /// </summary>
         public long TotalBlocked
@@ -175,7 +195,7 @@ namespace ClaudePacProxy
                 summary = "近 " + minutes + " 分钟阻止了 " + pendingCount + " 个连接，涉及 " + DescribeHosts() + "。最近原因：" + lastReason + "。";
             }
             // 阻止提醒中的排查建议
-            return summary + AppConstants.BlockAlertHint;
+            return summary + alertHint;
         }
 
         /// <summary>

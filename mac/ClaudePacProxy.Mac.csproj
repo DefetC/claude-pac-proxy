@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Claude PAC 代理 macOS 版（命令行 + 后台服务，暂无图形界面）。
+    与 Windows 版共用 ../src 下与平台无关的源码（本地代理、阻止连接、接管 CLI 用户设置、配置与日志等），
+    macOS 专属部分（CFNetwork 执行 PAC、托管设置文件、launchd、通知）在 src 下。
+    作者：Yukun Bo
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>claude-pac-proxy</AssemblyName>
+    <RootNamespace>ClaudePacProxy</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Version>1.1.0</Version>
+    <Authors>Yukun Bo</Authors>
+    <Product>Claude PAC Proxy</Product>
+    <RuntimeIdentifiers>osx-arm64;osx-x64</RuntimeIdentifiers>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 共享源码里的 HttpWebRequest 在 .NET 10 中标记为过时，平台兼容性分析对本工程无意义 -->
+    <NoWarn>$(NoWarn);SYSLIB0014;CA1416</NoWarn>
+    <!-- 不在产物中留下本机源码路径 -->
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src/mac,$(MSBuildProjectDirectory)/../src=/src/shared</PathMap>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- 发布为单个可执行文件，自带运行时，用户机器上无需安装 .NET -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <!-- 与 Windows 版共用的源码（保持 C# 5 语法，Windows 版用系统自带的 csc 编译） -->
+  <ItemGroup>
+    <Compile Include="../src/AppConfig.cs" Link="Shared/AppConfig.cs" />
+    <Compile Include="../src/AppConfigStore.cs" Link="Shared/AppConfigStore.cs" />
+    <Compile Include="../src/AppConstants.cs" Link="Shared/AppConstants.cs" />
+    <Compile Include="../src/AppLogger.cs" Link="Shared/AppLogger.cs" />
+    <Compile Include="../src/BlockMonitor.cs" Link="Shared/BlockMonitor.cs" />
+    <Compile Include="../src/CliSettingsTakeover.cs" Link="Shared/CliSettingsTakeover.cs" />
+    <Compile Include="../src/HostPortParser.cs" Link="Shared/HostPortParser.cs" />
+    <Compile Include="../src/HttpHeadBlock.cs" Link="Shared/HttpHeadBlock.cs" />
+    <Compile Include="../src/IRouteResolver.cs" Link="Shared/IRouteResolver.cs" />
+    <Compile Include="../src/ITakeoverMechanism.cs" Link="Shared/ITakeoverMechanism.cs" />
+    <Compile Include="../src/JsonCodec.cs" Link="Shared/JsonCodec.cs" />
+    <Compile Include="../src/JsonFormatter.cs" Link="Shared/JsonFormatter.cs" />
+    <Compile Include="../src/LocalProxyServer.cs" Link="Shared/LocalProxyServer.cs" />
+    <Compile Include="../src/PacCacheFiles.cs" Link="Shared/PacCacheFiles.cs" />
+    <Compile Include="../src/PacDownloader.cs" Link="Shared/PacDownloader.cs" />
+    <Compile Include="../src/ProxyEnvJson.cs" Link="Shared/ProxyEnvJson.cs" />
+    <Compile Include="../src/ProxyRoute.cs" Link="Shared/ProxyRoute.cs" />
+    <Compile Include="../src/ProxyStats.cs" Link="Shared/ProxyStats.cs" />
+    <Compile Include="../src/ResolveResult.cs" Link="Shared/ResolveResult.cs" />
+    <Compile Include="../src/TakeoverKind.cs" Link="Shared/TakeoverKind.cs" />
+    <Compile Include="../src/TaskHelper.cs" Link="Shared/TaskHelper.cs" />
+    <Compile Include="../src/UpstreamConnection.cs" Link="Shared/UpstreamConnection.cs" />
+    <Compile Include="../src/ValueBackupFile.cs" Link="Shared/ValueBackupFile.cs" />
+  </ItemGroup>
+
+</Project>

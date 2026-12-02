@@ -63,7 +63,7 @@ namespace ClaudePacProxy
         /// </summary>
         public int ActiveConnections
         {
-            get { return Thread.VolatileRead(ref activeConnections); }
+            get { return Volatile.Read(ref activeConnections); }
         }
 
         /// <summary>

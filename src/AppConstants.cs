@@ -449,12 +449,23 @@ namespace ClaudePacProxy
         public const string LogDirectoryName = "logs";
 
         /// <summary>
-        /// 运行时数据目录（配置、注册表备份、日志）
+        /// 指定运行时数据目录的环境变量名（用于测试或多实例；未设置时为用户目录下的 .claude-pac-proxy）
+        /// </summary>
+        public const string DataDirectoryEnvName = "CLAUDE_PAC_PROXY_DATA_DIR";
+
+        /// <summary>
+        /// 运行时数据目录（配置、备份、日志、PAC 缓存）：设置了 CLAUDE_PAC_PROXY_DATA_DIR 时使用该目录，否则位于用户目录下
         /// </summary>
         public static string DataDirectory
         {
             get
             {
+                // 指定运行时数据目录的环境变量
+                string overridden = Environment.GetEnvironmentVariable(DataDirectoryEnvName);
+                if (!string.IsNullOrWhiteSpace(overridden))
+                {
+                    return overridden.Trim();
+                }
                 // 数据目录位于用户目录下
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), DataDirectoryName);
             }

@@ -25,6 +25,20 @@ namespace ClaudePacProxy
         private static readonly Encoding LogEncoding = new UTF8Encoding(false);
 
         /// <summary>
+        /// 是否写日志文件（以管理员身份执行一次性操作时关闭，避免在用户目录下留下属主为 root 的日志文件）
+        /// </summary>
+        private static volatile bool fileLoggingEnabled = true;
+
+        /// <summary>
+        /// 是否写日志文件
+        /// </summary>
+        public static bool FileLoggingEnabled
+        {
+            get { return fileLoggingEnabled; }
+            set { fileLoggingEnabled = value; }
+        }
+
+        /// <summary>
         /// 上次清理过期日志的日期
         /// </summary>
         private static DateTime lastCleanupDate = DateTime.MinValue;
@@ -67,6 +81,10 @@ namespace ClaudePacProxy
         /// </summary>
         private static void Write(string level, string message, Exception ex)
         {
+            if (!fileLoggingEnabled)
+            {
+                return;
+            }
             try
             {
                 DateTime now = DateTime.Now;
