@@ -7,9 +7,9 @@ using System.Threading;
 namespace ClaudePacProxy
 {
     /// <summary>
-    /// 只监听本机的极简 HTTP 服务，把 PAC 本地缓存文件提供给 WinHTTP 执行。
-    /// WinHTTP 不支持 file:// 形式的 PAC 地址，但可以执行 http://127.0.0.1 上的 PAC，因此需要这个服务。
-    /// 端口由系统随机分配，首次需要使用缓存时才启动。
+    /// 只监听本机的极简 HTTP 服务，把包装后的 PAC 脚本（在线下载的与本地缓存的）提供给 WinHTTP 执行。
+    /// WinHTTP 不支持 file:// 形式的 PAC 地址，也不能直接接收脚本内容，但可以执行 http://127.0.0.1 上的 PAC，因此需要这个服务。
+    /// 端口由系统随机分配，首次需要时才启动。
     /// </summary>
     /// <remarks>
     /// @author Yukun Bo

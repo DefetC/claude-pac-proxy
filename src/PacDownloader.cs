@@ -34,6 +34,10 @@ namespace ClaudePacProxy
             request.ReadWriteTimeout = AppConstants.PacDownloadTimeoutMs;
             // 发起网络请求时使用的 User-Agent
             request.UserAgent = AppConstants.UserAgent;
+#if !NET
+            // Windows：PAC 服务器要求 Windows 集成认证（NTLM/Kerberos）时自动使用当前登录用户，与 WinHTTP 下载 PAC 时的行为一致
+            request.UseDefaultCredentials = true;
+#endif
             using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
             {
                 statusCode = (int)response.StatusCode;

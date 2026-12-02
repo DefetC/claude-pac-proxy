@@ -12,7 +12,8 @@ namespace ClaudePacProxy
     /// 固定地址——始终执行地址记录中最近一次使用的脚本地址，不受 Windows 开关影响；
     /// 跟随 Windows——判定顺序与浏览器一致：自动检测（WPAD）→ 设置脚本（PAC）→ 手动代理 → 直连。
     /// 脚本地址下载不到时，可改用本地缓存的上一份 PAC（可关闭）。
-    /// PAC 脚本交给 Windows 自带的 WinHTTP 执行，不自己解析。
+    /// PAC 脚本交给 Windows 自带的 WinHTTP 执行，不自己解析：程序先自己下载脚本，追加包装代码
+    /// （把 WinHTTP 不认得的 SOCKS4、SOCKS5 写法改成 SOCKS），再从本机地址交给 WinHTTP。
     /// </summary>
     /// <remarks>
     /// @author Yukun Bo
@@ -51,9 +52,9 @@ namespace ClaudePacProxy
         private const int ErrorCannotConnect = 12029;
 
         /// <summary>
-        /// PAC 没有给出可用路线时的补充说明（WinHTTP 会丢弃 SOCKS5、SOCKS4 等写法，无法知道具体丢了什么）
+        /// PAC 没有给出可用路线时的补充说明（WinHTTP 会丢弃不认得的写法，无法知道具体丢了什么）
         /// </summary>
-        private const string NoUsableRouteDetail = "结果为空，或只有 WinHTTP 不认得的写法，例如 SOCKS5、SOCKS4";
+        private const string NoUsableRouteDetail = "结果为空，或只有本程序不支持的写法";
 
         /// <summary>
         /// 等待一次 PAC 查询结果的最长时间（毫秒）：下载脚本的超时再留出执行脚本的余量
@@ -302,6 +303,8 @@ namespace ClaudePacProxy
                 lastPacErrorAt = DateTime.MinValue;
             }
             sessionResetRequested = true;
+            // 已下载的在线脚本也一并丢弃，下次判定时重新下载（不在 cacheLock 内调用，避免等待下载时阻塞判定）
+            pacCache.ForgetOnlineScripts();
         }
 
         /// <summary>
@@ -377,7 +380,9 @@ namespace ClaudePacProxy
             if (config.AutoDetect)
             {
                 string wpadUrl = GetWpadPacUrl();
-                if (wpadUrl != null && TryEvaluateWithCache(wpadUrl, url, out routes, out error))
+                // 自动检测到的脚本同样由程序下载、包装后交给 WinHTTP（不保存本地缓存）
+                string wpadLocalUrl = wpadUrl == null ? null : pacCache.GetOnlineUrl(wpadUrl, false, out error);
+                if (wpadLocalUrl != null && TryEvaluateWithCache(wpadLocalUrl, wpadUrl, url, out routes, out error))
                 {
                     // 一条可用路线都没有时按“PAC 走不通”处理
                     return ResolveResult.FromPacRoutes(routes, "自动检测PAC", NoUsableRouteDetail);
@@ -446,8 +451,8 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 执行脚本地址上的 PAC；在线执行成功时顺便按需更新本地缓存，
-        /// 下载不到时（开启缓存的前提下）改用本地缓存的上一份 PAC
+        /// 执行脚本地址上的 PAC：程序自己下载脚本、包装后从本机地址交给 WinHTTP 执行（开启缓存时顺便更新本地缓存）；
+        /// 下载不到或执行出错时（开启缓存的前提下）改用本地缓存的上一份 PAC
         /// </summary>
         /// <param name="pacUrl">脚本地址</param>
         /// <param name="url">要判定的请求地址</param>
@@ -458,13 +463,11 @@ namespace ClaudePacProxy
         private bool TryEvaluateScript(string pacUrl, string url, string onlineSource, out List<ProxyRoute> routes, out string source, out string error)
         {
             source = onlineSource;
+            routes = null;
             bool cacheEnabled = pacCacheEnabled;
-            if (TryEvaluateWithCache(pacUrl, url, out routes, out error))
+            string onlineLocalUrl = pacCache.GetOnlineUrl(pacUrl, cacheEnabled, out error);
+            if (onlineLocalUrl != null && TryEvaluateWithCache(onlineLocalUrl, pacUrl, url, out routes, out error))
             {
-                if (cacheEnabled)
-                {
-                    pacCache.RefreshIfDue(pacUrl);
-                }
                 return true;
             }
             if (!cacheEnabled)
@@ -478,7 +481,7 @@ namespace ClaudePacProxy
                 return false;
             }
             string cacheError;
-            if (TryEvaluateWithCache(localUrl, url, out routes, out cacheError))
+            if (TryEvaluateWithCache(localUrl, pacUrl + "（本地缓存）", url, out routes, out cacheError))
             {
                 source = "PAC缓存";
                 RecordCacheFallback(pacUrl, error);
@@ -556,9 +559,14 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 执行 PAC；同一个 PAC 地址下载失败后，在一段时间内直接返回失败，避免每个请求都等待超时
+        /// 执行 PAC；同一个 PAC 地址下载或执行失败后，在一段时间内直接返回失败，避免每个请求都等待超时
         /// </summary>
-        private bool TryEvaluateWithCache(string pacUrl, string url, out List<ProxyRoute> routes, out string error)
+        /// <param name="pacUrl">交给 WinHTTP 的脚本地址（本机地址）</param>
+        /// <param name="displayUrl">提示信息中显示的脚本地址（原始地址）</param>
+        /// <param name="url">要判定的请求地址</param>
+        /// <param name="routes">候选路线</param>
+        /// <param name="error">失败描述</param>
+        private bool TryEvaluateWithCache(string pacUrl, string displayUrl, string url, out List<ProxyRoute> routes, out string error)
         {
             routes = null;
             lock (cacheLock)
@@ -566,7 +574,7 @@ namespace ClaudePacProxy
                 DateTime until;
                 if (pacUnavailableUntil.TryGetValue(pacUrl, out until) && until > DateTime.Now)
                 {
-                    error = "PAC 暂不可用（最近一次下载失败，稍后自动重试）：" + pacUrl;
+                    error = "PAC 暂不可用（最近一次执行失败，稍后自动重试）：" + displayUrl;
                     return false;
                 }
             }
@@ -575,7 +583,7 @@ namespace ClaudePacProxy
             lock (sessionLock)
             {
                 EnsureSession();
-                success = EvaluatePac(proxyQuery, session, pacUrl, url, out routes, out errorCode, out error);
+                success = EvaluatePac(proxyQuery, session, pacUrl, displayUrl, url, out routes, out errorCode, out error);
             }
             if (!success && IsScriptUnavailableError(errorCode))
             {
@@ -625,7 +633,15 @@ namespace ClaudePacProxy
         /// <summary>
         /// 调用 WinHTTP 执行 PAC，得到候选路线（可能为空列表，表示 PAC 没有给出本程序能用的条目）
         /// </summary>
-        private static bool EvaluatePac(WinHttpProxyQuery query, IntPtr winHttpSession, string pacUrl, string url, out List<ProxyRoute> routes, out int errorCode, out string error)
+        /// <param name="query">PAC 查询器</param>
+        /// <param name="winHttpSession">WinHTTP 会话</param>
+        /// <param name="pacUrl">交给 WinHTTP 的脚本地址</param>
+        /// <param name="displayUrl">提示信息中显示的脚本地址</param>
+        /// <param name="url">要判定的请求地址</param>
+        /// <param name="routes">候选路线</param>
+        /// <param name="errorCode">失败时的 WinHTTP 错误码</param>
+        /// <param name="error">失败描述</param>
+        private static bool EvaluatePac(WinHttpProxyQuery query, IntPtr winHttpSession, string pacUrl, string displayUrl, string url, out List<ProxyRoute> routes, out int errorCode, out string error)
         {
             error = null;
             WinHttpAutoProxyOptions options = new WinHttpAutoProxyOptions();
@@ -636,7 +652,7 @@ namespace ClaudePacProxy
             // 等待一次 PAC 查询结果的最长时间
             if (!query.Evaluate(winHttpSession, options, url, PacQueryTimeoutMs, out routes, out errorCode))
             {
-                error = "执行 PAC 失败（" + pacUrl + "）：" + DescribeWinHttpError(errorCode);
+                error = "执行 PAC 失败（" + displayUrl + "）：" + DescribeWinHttpError(errorCode);
                 return false;
             }
             return true;
@@ -729,7 +745,7 @@ namespace ClaudePacProxy
                 int errorCode;
                 string error;
                 // 用测试地址实际执行一次，确认 PAC 能下载并执行
-                if (EvaluatePac(probeQuery, probeSession, url, AppConstants.WpadVerifyUrl, out routes, out errorCode, out error))
+                if (EvaluatePac(probeQuery, probeSession, url, url, AppConstants.WpadVerifyUrl, out routes, out errorCode, out error))
                 {
                     AppLogger.Info("自动检测（WPAD）：发现可用的 PAC " + url);
                     return url;

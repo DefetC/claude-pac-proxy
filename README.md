@@ -32,7 +32,7 @@
 
 结果是 PAC 的分流规则被压成了“所有请求都走 AI 代理”。AI 代理通常只放行 AI 网站，于是内网 MCP、pypi、npm 等全部连不上。会话里的程序都没有 PAC 引擎，只认一个固定的代理地址，所以靠修改配置无法解决。
 
-本工具在本机运行一个小型 HTTP 代理（默认 `127.0.0.1:18080`），作为 Claude 唯一的代理地址，**替 Claude 对每个请求执行 PAC**，再按结果直连或转发给对应的上游代理，效果等同于浏览器。PAC 交给系统自带的引擎执行（Windows 用 WinHTTP，macOS 用 CFNetwork），判断逻辑与系统一致，不自己解析 PAC。
+本工具在本机运行一个小型 HTTP 代理（默认 `127.0.0.1:18080`），作为 Claude 唯一的代理地址，**替 Claude 对每个请求执行 PAC**，再按结果直连或转发给对应的上游代理，效果等同于浏览器。PAC 交给系统自带的引擎执行（Windows 用 WinHTTP，macOS 用 CFNetwork），判断逻辑与系统一致，不自己解析 PAC；只在脚本末尾追加一小段包装代码，让系统引擎也认得 `SOCKS5`、`SOCKS4` 写法（见“已知限制”）。
 
 ```
 Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
@@ -53,7 +53,7 @@ Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
 | PAC 本地缓存（PAC 地址下载不到时用上一份） | ✔ | ✔ |
 | PAC 走不通时阻断连接、不直连，并弹出提醒 | ✔ | ✔ |
 | 上游代理：HTTP 代理（PAC 中的 `PROXY`） | ✔ | ✔ |
-| 上游代理：SOCKS 代理（按 SOCKS5 连接，不带认证） | 部分支持：`SOCKS host:port` 写法可用；`SOCKS5`、`SOCKS4` 写法在较新的 Windows 11 上会被系统的 WinHTTP 丢掉，按“没有可用路线”阻断 | ✔（`SOCKS`、`SOCKS4`、`SOCKS5` 写法都可以） |
+| 上游代理：SOCKS 代理（按 SOCKS5 连接，不带认证；PAC 中 `SOCKS`、`SOCKS4`、`SOCKS5` 写法都可以） | ✔ | ✔ |
 | **接管 Claude Code**（托管策略）<br>生效范围：桌面版的 Code 会话 + CLI + IDE 插件，**推荐** | ✔ | ✔（开关时需要输入一次管理员密码） |
 | **接管 Claude 桌面版全部流量**（桌面版代理策略）<br>生效范围：桌面版的聊天页、Cowork、Code 会话，不含 CLI | ✔ | 暂不支持 |
 | **只接管 CLI**（写入用户设置 `settings.json`）<br>生效范围：CLI + IDE 插件，不含桌面版 | ✔ | ✔ |
@@ -260,7 +260,8 @@ rm -rf ~/.claude-pac-proxy
 ## 已知限制
 
 - SOCKS 上游代理只支持“无需认证”的 SOCKS5；要求用户名密码的 SOCKS 代理、只支持 SOCKS4 的代理连不上（开启阻止时按“代理连不上”阻断）。HTTP 上游代理同样不处理用户名密码认证（`407`）。
-- Windows：PAC 交给系统的 WinHTTP 执行。较新的 Windows 11（实测 build 26300）只认得 `SOCKS host:port` 写法，会丢掉 `SOCKS5`、`SOCKS4` 写法；PAC 只给了这类写法的地址会按“没有可用路线”处理（开启阻止时阻断，不直连），同时还写了 `PROXY` 或 `DIRECT` 的，按剩下的条目走。据第三方测试，Windows 10 会保留这类写法，本工具也能识别（未在 Windows 10 上实测）。macOS 的 CFNetwork 同样只认得 `SOCKS`，macOS 版在执行前给脚本追加一小段包装代码（`PacScriptWrapper`），把 `SOCKS4`、`SOCKS5` 改写成 `SOCKS`，所以没有这个限制。
+- PAC 里的 `SOCKS5`、`SOCKS4` 写法不是正式标准：网景最初的 PAC 规范只有 `DIRECT`、`PROXY`、`SOCKS` 三个关键字，`SOCKS4`、`SOCKS5` 是浏览器（Firefox、Chrome）后来加的扩展。系统自带的引擎只认得最初那三个——Windows 的 WinHTTP（实测 Windows 11 build 26300）和 macOS 的 CFNetwork 都会悄悄丢掉 `SOCKS5`、`SOCKS4` 条目。本工具在执行前给脚本末尾追加一小段包装代码（`PacScriptWrapper`），只改返回值：把这两种写法改写成 `SOCKS`（本工具对 SOCKS 一律按 SOCKS5 连接），原脚本的判断逻辑不变；脚本定义了 `FindProxyForURLEx`（Windows 的 IPv6 扩展）时一并包装。Windows 上 WinHTTP 只能执行网址上的 PAC，所以由本工具自己下载脚本（每 10 分钟重新下载一次），包装后通过只监听本机的小服务（`127.0.0.1` 上的随机端口）交给 WinHTTP；地址里带内容版本号，内容变化时 WinHTTP 会重新读取。这依赖系统引擎继续认得 `SOCKS` 关键字，如果以后的 Windows 或 macOS 改了这一点，相关地址会按“没有可用路线”阻断，不会悄悄直连。
+- PAC 返回结果里一条可用条目都没有（只有不认得的写法，或返回 `null`）时按“没有可用路线”处理；返回空字符串时 WinHTTP 视为 `DIRECT`。
 - 普通 HTTP 请求每个连接只转发一个请求（统一改为 `Connection: close`）；HTTPS 隧道不受影响。
 - Windows：「自动检测设置」（WPAD）在公司网络之外可能会超时，本工具在后台检测并缓存结果，不会阻塞请求。
 - 程序没有正式的代码签名：Windows 可能被 SmartScreen 提示；macOS 版只有临时签名，未经 Apple 公证。
@@ -282,7 +283,7 @@ mac/            macOS 版（.NET 10 控制台程序），通过 <Compile Include
 build.cmd       Windows 版编译脚本
 ```
 
-两个版本共用的代码：本地代理 `LocalProxyServer`、SOCKS5 握手 `Socks5Handshake`、路线接口 `IRouteResolver`、阻止提醒 `BlockMonitor`、接管接口 `ITakeoverMechanism` 与 `CliSettingsTakeover`、配置 `AppConfig`、日志、PAC 下载与缓存文件 `PacDownloader` / `PacCacheFiles`、JSON 读写 `JsonCodec`。
+两个版本共用的代码：本地代理 `LocalProxyServer`、SOCKS5 握手 `Socks5Handshake`、PAC 包装代码 `PacScriptWrapper`、路线接口 `IRouteResolver`、阻止提醒 `BlockMonitor`、接管接口 `ITakeoverMechanism` 与 `CliSettingsTakeover`、配置 `AppConfig`、日志、PAC 下载与缓存文件 `PacDownloader` / `PacCacheFiles`、JSON 读写 `JsonCodec`。
 
 **共享代码必须保持 C# 5 语法**：Windows 版用系统自带的 csc（.NET Framework 4.8）编译，不支持字符串插值、`?.`、`out var` 等新语法；只在 .NET 10 下需要的代码写在 `#if NET` 分支里（参考 `JsonCodec`）。改动共享代码后，两边都要编译通过：
 

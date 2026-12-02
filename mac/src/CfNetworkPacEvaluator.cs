@@ -172,7 +172,7 @@ namespace ClaudePacProxy
                 string type = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.CFDictionaryGetValue(entry, typeKey));
                 if (type == typeNone)
                 {
-                    routes.Add(ProxyRoute.Direct());
+                    AddIfAbsent(routes, ProxyRoute.Direct());
                     continue;
                 }
                 string host = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.CFDictionaryGetValue(entry, hostKey));
@@ -187,16 +187,31 @@ namespace ClaudePacProxy
                 if (isSocks)
                 {
                     // PAC 未写端口时按 SOCKS 默认端口
-                    routes.Add(ProxyRoute.Socks(host, port ?? AppConstants.DefaultSocksPort));
+                    AddIfAbsent(routes, ProxyRoute.Socks(host, port ?? AppConstants.DefaultSocksPort));
                 }
                 else
                 {
                     // PAC 未写端口时按 HTTP 默认端口
-                    routes.Add(ProxyRoute.Proxy(host, port ?? AppConstants.DefaultHttpPort));
+                    AddIfAbsent(routes, ProxyRoute.Proxy(host, port ?? AppConstants.DefaultHttpPort));
                 }
             }
             skipped = skippedItems.Count > 0 ? "跳过不支持的条目：" + string.Join("；", skippedItems) : null;
             return routes;
+        }
+
+        /// <summary>
+        /// 路线不在列表中时才加入（例如“SOCKS5 a:1080; SOCKS a:1080”包装改写后是两条相同的路线，只保留一条）
+        /// </summary>
+        private static void AddIfAbsent(List<ProxyRoute> routes, ProxyRoute route)
+        {
+            foreach (ProxyRoute existing in routes)
+            {
+                if (string.Equals(existing.Key, route.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+            routes.Add(route);
         }
 
         /// <summary>

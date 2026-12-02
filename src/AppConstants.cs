@@ -349,14 +349,9 @@ namespace ClaudePacProxy
         public const string PacCacheFileExtension = ".pac";
 
         /// <summary>
-        /// PAC 本地缓存的更新间隔（分钟）：在线 PAC 可用时，距上次更新超过该时长就在后台重新下载一份
+        /// Windows：在线 PAC 脚本的重新下载间隔（分钟）；下载成功且开启本地缓存时，内容有变化就同时更新缓存
         /// </summary>
-        public const int PacCacheRefreshMinutes = 60;
-
-        /// <summary>
-        /// PAC 本地缓存更新失败后的重试间隔（分钟）
-        /// </summary>
-        public const int PacCacheRetryMinutes = 5;
+        public const int PacScriptRefreshMinutes = 10;
 
         /// <summary>
         /// 托盘状态刷新间隔（毫秒）

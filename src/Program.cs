@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Net;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -25,6 +26,9 @@ namespace ClaudePacProxy
         [STAThread]
         public static void Main(string[] args)
         {
+            // 用系统自带 csc 编译的程序没有目标框架标记，运行时按旧兼容模式只开 SSL3/TLS 1.0，下载 https 地址的 PAC 会失败；
+            // 显式开启 TLS 1.2 与 TLS 1.3（必须在第一次发起网络请求之前设置）
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             // 恢复默认参数

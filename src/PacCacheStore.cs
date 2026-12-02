@@ -1,13 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Threading;
+using System.Security.Cryptography;
 
 namespace ClaudePacProxy
 {
     /// <summary>
-    /// PAC 本地缓存：在线 PAC 可用时在后台定期保存一份副本；在线 PAC 下载不到时，
-    /// 通过本机缓存服务把副本交给 WinHTTP 执行（只保存最近一次下载成功且内容确实是 PAC 的版本）。
+    /// PAC 脚本的下载、本地缓存与本机提供（Windows）：
+    /// 程序自己直连下载 PAC（下载失败后一段时间内不再重试），在末尾追加 PacScriptWrapper 的包装代码
+    /// （把 WinHTTP 不认得的 SOCKS4、SOCKS5 写法改成 SOCKS），再通过本机服务把包装后的脚本交给 WinHTTP 执行
+    /// （WinHTTP 只能执行网址上的 PAC，不能直接接收脚本内容）。
+    /// 在线脚本下载成功且开启了本地缓存时保存一份副本；在线地址下载不到时，改用缓存副本（同样包装后提供）。
+    /// 本机地址带内容版本号：内容不变时地址不变（WinHTTP 复用已编译的脚本），内容变化时地址随之变化（避开 WinHTTP 按地址的缓存）。
     /// 每个脚本地址对应一个缓存文件，文件名为地址（转小写）的 SHA-1。
     /// </summary>
     /// <remarks>
@@ -17,22 +21,47 @@ namespace ClaudePacProxy
     public class PacCacheStore : IDisposable
     {
         /// <summary>
-        /// 保护刷新状态的锁
+        /// 在线脚本在本机服务中的文件名前缀（与缓存文件名区分）
         /// </summary>
-        private readonly object stateLock = new object();
+        private const string OnlineFilePrefix = "online-";
 
         /// <summary>
-        /// 每个脚本地址下一次可以刷新缓存的时间（键为转小写后的地址）
+        /// 保护在线脚本状态的锁（下载时持有，同一时间只下载一次）
         /// </summary>
-        private readonly Dictionary<string, DateTime> nextRefreshAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private readonly object downloadLock = new object();
 
         /// <summary>
-        /// 正在后台刷新的脚本地址（键为转小写后的地址）
+        /// 保护本机服务内容表的锁
         /// </summary>
-        private readonly HashSet<string> refreshing = new HashSet<string>(StringComparer.Ordinal);
+        private readonly object servedLock = new object();
 
         /// <summary>
-        /// 把缓存文件提供给 WinHTTP 的本机服务
+        /// 在线脚本的本机地址：键为转小写后的脚本地址
+        /// </summary>
+        private readonly Dictionary<string, string> onlineUrls = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 在线脚本的下载时间：键为转小写后的脚本地址
+        /// </summary>
+        private readonly Dictionary<string, DateTime> onlineFetchedAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 下载失败后，在此之前不再重试：键为转小写后的脚本地址
+        /// </summary>
+        private readonly Dictionary<string, DateTime> onlineRetryAfter = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 最近一次下载失败的原因：键为转小写后的脚本地址
+        /// </summary>
+        private readonly Dictionary<string, string> onlineErrors = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 本机服务提供的在线脚本：键为文件名，值为包装后的内容
+        /// </summary>
+        private readonly Dictionary<string, byte[]> servedOnline = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 把包装后的脚本提供给 WinHTTP 的本机服务
         /// </summary>
         private readonly PacCacheServer server;
 
@@ -41,7 +70,7 @@ namespace ClaudePacProxy
         /// </summary>
         public PacCacheStore()
         {
-            server = new PacCacheServer(ReadCacheFile);
+            server = new PacCacheServer(ReadServedFile);
         }
 
         /// <summary>
@@ -57,37 +86,71 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 到期时在后台重新下载一份 PAC 保存为缓存（不阻塞调用方）
+        /// 取得在线脚本（包装后）的本机地址：未下载或已过刷新间隔时直连下载，下载失败后一段时间内直接返回失败。
+        /// 下载成功且 saveCache 为 true 时，内容有变化就更新本地缓存
         /// </summary>
-        public void RefreshIfDue(string pacUrl)
+        /// <param name="pacUrl">脚本地址</param>
+        /// <param name="saveCache">是否保存本地缓存</param>
+        /// <param name="error">失败原因</param>
+        public string GetOnlineUrl(string pacUrl, bool saveCache, out string error)
         {
-            if (string.IsNullOrWhiteSpace(pacUrl))
+            string trimmedUrl = pacUrl.Trim();
+            string key = PacCacheFiles.NormalizeKey(trimmedUrl);
+            lock (downloadLock)
             {
-                return;
-            }
-            string key = PacCacheFiles.NormalizeKey(pacUrl);
-            lock (stateLock)
-            {
-                DateTime due;
-                if (!nextRefreshAt.TryGetValue(key, out due))
+                DateTime now = DateTime.Now;
+                string localUrl;
+                DateTime fetchedAt;
+                // 在线 PAC 脚本的重新下载间隔
+                if (onlineUrls.TryGetValue(key, out localUrl) && onlineFetchedAt.TryGetValue(key, out fetchedAt)
+                    && fetchedAt > now.AddMinutes(-AppConstants.PacScriptRefreshMinutes))
                 {
-                    // 本次运行第一次遇到这个地址：已有缓存时按缓存文件的时间计算，没有缓存时立即刷新
-                    DateTime? cachedAt = GetCacheTime(pacUrl);
-                    // PAC 本地缓存的更新间隔
-                    due = cachedAt.HasValue ? cachedAt.Value.AddMinutes(AppConstants.PacCacheRefreshMinutes) : DateTime.MinValue;
-                    nextRefreshAt[key] = due;
+                    error = null;
+                    return localUrl;
                 }
-                if (due > DateTime.Now || refreshing.Contains(key))
+                DateTime retryAfter;
+                if (onlineRetryAfter.TryGetValue(key, out retryAfter) && now < retryAfter)
                 {
-                    return;
+                    string lastError;
+                    onlineErrors.TryGetValue(key, out lastError);
+                    error = "PAC 地址暂不可用（" + (lastError ?? "下载失败") + "），" + (int)Math.Ceiling((retryAfter - now).TotalSeconds) + " 秒后重试";
+                    return null;
                 }
-                refreshing.Add(key);
+                byte[] content;
+                if (!TryDownload(trimmedUrl, out content, out error))
+                {
+                    // PAC 下载失败后，再次尝试下载前的等待时间
+                    onlineRetryAfter[key] = now.AddSeconds(AppConstants.PacRetrySeconds);
+                    onlineErrors[key] = error;
+                    ForgetOnline(key, trimmedUrl);
+                    return null;
+                }
+                if (saveCache)
+                {
+                    SaveCacheIfChanged(trimmedUrl, content);
+                }
+                if (!server.EnsureStarted())
+                {
+                    error = "PAC 本机服务无法启动";
+                    return null;
+                }
+                string fileName = OnlineFileName(trimmedUrl);
+                lock (servedLock)
+                {
+                    servedOnline[fileName] = PacScriptWrapper.WrapBytes(content);
+                }
+                localUrl = server.BuildUrl(fileName, ComputeVersion(content));
+                onlineUrls[key] = localUrl;
+                onlineFetchedAt[key] = now;
+                onlineRetryAfter.Remove(key);
+                onlineErrors.Remove(key);
+                error = null;
+                return localUrl;
             }
-            ThreadPool.QueueUserWorkItem(RefreshWorker, pacUrl.Trim());
         }
 
         /// <summary>
-        /// 获取缓存副本的本机访问地址；没有缓存或缓存服务无法启动时返回 null
+        /// 获取缓存副本（包装后）的本机地址；没有缓存或本机服务无法启动时返回 null
         /// </summary>
         public string GetLocalUrl(string pacUrl)
         {
@@ -104,6 +167,24 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
+        /// 忘掉已下载的在线脚本与失败记录，下一次使用时重新下载（设置变化或手动刷新时调用）
+        /// </summary>
+        public void ForgetOnlineScripts()
+        {
+            lock (downloadLock)
+            {
+                onlineUrls.Clear();
+                onlineFetchedAt.Clear();
+                onlineRetryAfter.Clear();
+                onlineErrors.Clear();
+            }
+            lock (servedLock)
+            {
+                servedOnline.Clear();
+            }
+        }
+
+        /// <summary>
         /// 获取缓存文件的保存时间；没有缓存时返回 null
         /// </summary>
         public DateTime? GetCacheTime(string pacUrl)
@@ -112,7 +193,7 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 停止缓存服务
+        /// 停止本机服务
         /// </summary>
         public void Dispose()
         {
@@ -120,52 +201,121 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 后台线程：下载并保存缓存，按结果安排下一次刷新时间
+        /// 直连下载 PAC，确认内容是 PAC 脚本；失败时给出原因
         /// </summary>
-        private void RefreshWorker(object state)
+        private static bool TryDownload(string pacUrl, out byte[] content, out string error)
         {
-            string pacUrl = (string)state;
-            bool success = false;
+            content = null;
             try
             {
-                success = DownloadAndSave(pacUrl);
+                int statusCode;
+                byte[] downloaded = PacDownloader.Download(pacUrl, out statusCode);
+                if (!PacDownloader.LooksLikePac(downloaded))
+                {
+                    error = "下载到的内容不是 PAC 脚本（HTTP " + statusCode + "，" + downloaded.Length + " 字节）";
+                    return false;
+                }
+                content = downloaded;
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("下载 PAC 失败：" + pacUrl, ex);
+                error = "下载 PAC 失败：" + ex.GetBaseException().Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 内容与已有缓存不同时更新本地缓存；失败只记日志，保留原有缓存
+        /// </summary>
+        private static void SaveCacheIfChanged(string pacUrl, byte[] content)
+        {
+            try
+            {
+                byte[] existing = PacCacheFiles.Read(pacUrl);
+                if (existing != null && SameBytes(existing, content))
+                {
+                    return;
+                }
+                string path = PacCacheFiles.Save(pacUrl, content);
+                AppLogger.Info("已更新 PAC 本地缓存：" + pacUrl + " → " + path + "（" + content.Length + " 字节）");
             }
             catch (Exception ex)
             {
                 AppLogger.Error("更新 PAC 本地缓存失败（保留原有缓存）：" + pacUrl, ex);
             }
-            string key = PacCacheFiles.NormalizeKey(pacUrl);
-            lock (stateLock)
+        }
+
+        /// <summary>
+        /// 下载失败时忘掉这个地址已下载的在线脚本（之后改用本地缓存）
+        /// </summary>
+        private void ForgetOnline(string key, string pacUrl)
+        {
+            onlineUrls.Remove(key);
+            onlineFetchedAt.Remove(key);
+            lock (servedLock)
             {
-                refreshing.Remove(key);
-                // 成功后按更新间隔、失败后按重试间隔安排下一次
-                nextRefreshAt[key] = DateTime.Now.AddMinutes(success ? AppConstants.PacCacheRefreshMinutes : AppConstants.PacCacheRetryMinutes);
+                servedOnline.Remove(OnlineFileName(pacUrl));
             }
         }
 
         /// <summary>
-        /// 直连下载 PAC，确认内容是 PAC 脚本后替换缓存文件；内容不对时保留原有缓存
+        /// 本机服务读取文件：先找在线脚本，再找缓存目录下格式合法的缓存文件；返回包装后的内容
         /// </summary>
-        private bool DownloadAndSave(string pacUrl)
+        private byte[] ReadServedFile(string fileName)
         {
-            int statusCode;
-            byte[] content = PacDownloader.Download(pacUrl, out statusCode);
-            if (!PacDownloader.LooksLikePac(content))
+            lock (servedLock)
             {
-                AppLogger.Warn("下载到的内容不是 PAC 脚本，保留原有缓存：" + pacUrl + "（HTTP " + statusCode + "，" + content.Length + " 字节）");
+                byte[] online;
+                if (servedOnline.TryGetValue(fileName, out online))
+                {
+                    return online;
+                }
+            }
+            byte[] cached = PacCacheFiles.ReadByFileName(fileName);
+            return cached == null ? null : PacScriptWrapper.WrapBytes(cached);
+        }
+
+        /// <summary>
+        /// 在线脚本在本机服务中的文件名：前缀 + 缓存文件名（地址的 SHA-1）
+        /// </summary>
+        private static string OnlineFileName(string pacUrl)
+        {
+            return OnlineFilePrefix + Path.GetFileName(PacCacheFiles.GetCacheFilePath(pacUrl));
+        }
+
+        /// <summary>
+        /// 由内容计算版本号（SHA-1 的前 8 个字节）：内容不变时版本号不变
+        /// </summary>
+        private static long ComputeVersion(byte[] content)
+        {
+            using (SHA1 sha1 = SHA1.Create())
+            {
+                byte[] hash = sha1.ComputeHash(content);
+                // 去掉符号位，保证是非负数
+                return BitConverter.ToInt64(hash, 0) & long.MaxValue;
+            }
+        }
+
+        /// <summary>
+        /// 判断两段内容是否完全相同
+        /// </summary>
+        private static bool SameBytes(byte[] left, byte[] right)
+        {
+            if (left.Length != right.Length)
+            {
                 return false;
             }
-            string path = PacCacheFiles.Save(pacUrl, content);
-            AppLogger.Info("已更新 PAC 本地缓存：" + pacUrl + " → " + path + "（" + content.Length + " 字节）");
+            for (int i = 0; i < left.Length; i++)
+            {
+                if (left[i] != right[i])
+                {
+                    return false;
+                }
+            }
             return true;
-        }
-
-        /// <summary>
-        /// 缓存服务读取文件：只允许读取缓存目录下格式合法的缓存文件
-        /// </summary>
-        private byte[] ReadCacheFile(string fileName)
-        {
-            return PacCacheFiles.ReadByFileName(fileName);
         }
     }
 }
