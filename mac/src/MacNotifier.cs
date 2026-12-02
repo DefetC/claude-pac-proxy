@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text;
 
 namespace ClaudePacProxy
 {
@@ -30,11 +31,23 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 生成 AppleScript 字符串字面量（转义反斜杠与双引号）
+        /// 生成 AppleScript 字符串字面量：去掉控制字符（换行改为空格），转义反斜杠与双引号
         /// </summary>
         private static string Quote(string value)
         {
-            return "\"" + (value ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            StringBuilder builder = new StringBuilder();
+            foreach (char c in value ?? string.Empty)
+            {
+                if (c == '\r' || c == '\n' || c == '\t')
+                {
+                    builder.Append(' ');
+                }
+                else if (!char.IsControl(c))
+                {
+                    builder.Append(c);
+                }
+            }
+            return "\"" + builder.ToString().Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
         }
     }
 }

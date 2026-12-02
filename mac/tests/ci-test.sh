@@ -112,7 +112,8 @@ start_pac_server || fail "测试用 PAC 服务没有启动"
 section "设置与测试 PAC 地址（CFNetwork 执行 PAC）"
 OUT="$("${BIN}" pac set "${PAC_URL}" 2>&1)"
 expect_contains "pac set 先测试再保存" "${OUT}" "可以使用"
-expect_contains "pac set 演示判定结果" "${OUT}" "https://api.anthropic.com/ → DIRECT"
+OUT="$("${BIN}" pac test 2>&1)"
+expect_contains "pac test 演示判定结果" "${OUT}" "https://api.anthropic.com/ → DIRECT"
 expect_contains "resolve：DIRECT" "$("${BIN}" resolve https://www.example.com/ 2>&1)" "固定PAC → DIRECT"
 expect_contains "resolve：单个代理" "$("${BIN}" resolve https://blocked.example.net/ 2>&1)" "固定PAC → PROXY 127.0.0.1:9"
 expect_contains "resolve：多个候选与 DIRECT" "$("${BIN}" resolve https://multi.example.org/ 2>&1)" "PROXY 10.255.255.1:3128; PROXY 10.255.255.2:8080; DIRECT"
@@ -133,6 +134,7 @@ CODE="$(via_proxy https://blocked.example.net/ | cut -d/ -f2)"
 if [ "${CODE}" != "503" ]; then pass "关闭阻止后改为兜底直连（CONNECT ${CODE}，不是 503）"; else fail "关闭阻止后仍返回 503"; fi
 "${BIN}" block on >/dev/null; sleep 3
 expect_contains "status 显示阻止次数" "$("${BIN}" status 2>&1)" "阻止"
+if grep -qF "显示系统通知失败" "$(log_file)"; then fail "阻止提醒的系统通知调用失败"; else pass "阻止提醒的系统通知调用成功"; fi
 
 section "本地缓存兜底"
 stop_daemon; stop_pac_server

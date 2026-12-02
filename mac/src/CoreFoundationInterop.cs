@@ -47,10 +47,10 @@ namespace ClaudePacProxy
         private static extern nint CFStringGetLength(IntPtr str);
 
         /// <summary>
-        /// 复制 CFString 中指定范围的 UTF-16 字符
+        /// 复制 CFString 中指定范围的 UTF-16 字符到非托管缓冲区（每个字符 2 字节）
         /// </summary>
         [DllImport(CoreFoundationLibrary)]
-        private static extern void CFStringGetCharacters(IntPtr str, CFRange range, [Out] char[] buffer);
+        private static extern void CFStringGetCharacters(IntPtr str, CFRange range, IntPtr buffer);
 
         /// <summary>
         /// 由 CFString 创建 CFURL
@@ -113,9 +113,21 @@ namespace ClaudePacProxy
                 return null;
             }
             nint length = CFStringGetLength(cfString);
-            char[] buffer = new char[length];
-            CFStringGetCharacters(cfString, new CFRange(0, length), buffer);
-            return new string(buffer);
+            if (length <= 0)
+            {
+                return string.Empty;
+            }
+            // UniChar 为 UTF-16，每个字符 2 字节
+            IntPtr buffer = Marshal.AllocHGlobal((int)length * 2);
+            try
+            {
+                CFStringGetCharacters(cfString, new CFRange(0, length), buffer);
+                return Marshal.PtrToStringUni(buffer, (int)length);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
         }
 
         /// <summary>
