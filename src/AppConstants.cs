@@ -174,6 +174,11 @@ namespace ClaudePacProxy
         public const int DefaultHttpsPort = 443;
 
         /// <summary>
+        /// SOCKS 代理默认端口（PAC 中的 SOCKS 条目未写端口时使用）
+        /// </summary>
+        public const int DefaultSocksPort = 1080;
+
+        /// <summary>
         /// 连接上游（目标服务器或上游代理）的超时时间（毫秒）
         /// </summary>
         public const int ConnectTimeoutMs = 8000;

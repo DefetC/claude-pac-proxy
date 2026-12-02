@@ -242,13 +242,15 @@ namespace ClaudePacProxy
             string onlineError;
             string script = GetOnlineScript(currentUrl, out onlineError);
             string error;
+            string skipped;
             if (script != null)
             {
-                List<ProxyRoute> routes = evaluator.Evaluate(script, url, out error);
+                List<ProxyRoute> routes = evaluator.Evaluate(script, url, out skipped, out error);
                 if (routes != null)
                 {
                     EndCacheFallback();
-                    return new ResolveResult(routes, SourceOnline);
+                    // 一条可用路线都没有时按“PAC 走不通”处理
+                    return ResolveResult.FromPacRoutes(routes, SourceOnline, skipped);
                 }
                 onlineError = error;
             }
@@ -262,11 +264,12 @@ namespace ClaudePacProxy
                 byte[] cached = PacCacheFiles.Read(currentUrl);
                 if (cached != null)
                 {
-                    List<ProxyRoute> routes = evaluator.Evaluate(PacDownloader.DecodeText(cached), url, out error);
+                    List<ProxyRoute> routes = evaluator.Evaluate(PacDownloader.DecodeText(cached), url, out skipped, out error);
                     if (routes != null)
                     {
                         RecordCacheFallback(currentUrl, onlineError);
-                        return new ResolveResult(routes, SourceCache);
+                        // 一条可用路线都没有时按“PAC 走不通”处理
+                        return ResolveResult.FromPacRoutes(routes, SourceCache, skipped);
                     }
                     onlineError += "；本地缓存也无法执行：" + error;
                 }

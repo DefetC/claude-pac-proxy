@@ -498,9 +498,25 @@ namespace ClaudePacProxy
             CfNetworkPacEvaluator evaluator = new CfNetworkPacEvaluator();
             foreach (string sample in SampleUrls)
             {
-                List<ProxyRoute> routes = evaluator.Evaluate(script, sample, out string error);
-                ConsoleUi.Hint(sample + " → " + (routes == null ? "执行失败：" + error : string.Join("; ", routes)));
+                List<ProxyRoute> routes = evaluator.Evaluate(script, sample, out string skipped, out string error);
+                ConsoleUi.Hint(sample + " → " + DescribeSampleRoutes(routes, skipped, error));
             }
+        }
+
+        /// <summary>
+        /// 演示判定结果的文字：执行失败、没有可用路线（会被阻止）或候选路线列表
+        /// </summary>
+        private static string DescribeSampleRoutes(List<ProxyRoute> routes, string skipped, string error)
+        {
+            if (routes == null)
+            {
+                return "执行失败：" + error;
+            }
+            if (routes.Count == 0)
+            {
+                return "没有本程序能用的路线" + (skipped == null ? string.Empty : "（" + skipped + "）") + "，开启阻止时会被阻止";
+            }
+            return string.Join("; ", routes);
         }
 
         /// <summary>

@@ -52,6 +52,8 @@ Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
 | 跟随系统代理设置 | ✔ | 暂不支持 |
 | PAC 本地缓存（PAC 地址下载不到时用上一份） | ✔ | ✔ |
 | PAC 走不通时阻断连接、不直连，并弹出提醒 | ✔ | ✔ |
+| 上游代理：HTTP 代理（PAC 中的 `PROXY`） | ✔ | ✔ |
+| 上游代理：SOCKS 代理（按 SOCKS5 连接，不带认证） | 部分支持：`SOCKS host:port` 写法可用；`SOCKS5`、`SOCKS4` 写法在较新的 Windows 11 上会被系统的 WinHTTP 丢掉，按“没有可用路线”阻断 | ✔（`SOCKS`、`SOCKS5` 写法都可以） |
 | **接管 Claude Code**（托管策略）<br>生效范围：桌面版的 Code 会话 + CLI + IDE 插件，**推荐** | ✔ | ✔（开关时需要输入一次管理员密码） |
 | **接管 Claude 桌面版全部流量**（桌面版代理策略）<br>生效范围：桌面版的聊天页、Cowork、Code 会话，不含 CLI | ✔ | 暂不支持 |
 | **只接管 CLI**（写入用户设置 `settings.json`）<br>生效范围：CLI + IDE 插件，不含桌面版 | ✔ | ✔ |
@@ -63,9 +65,9 @@ Claude 会话（HTTPS_PROXY=http://127.0.0.1:18080）
 
 共同的功能：
 
-- **逐请求执行 PAC**：支持 HTTPS 隧道（CONNECT）和普通 HTTP；上游代理失败时依次尝试下一个，失败的代理冷却 60 秒。
+- **逐请求执行 PAC**：支持 HTTPS 隧道（CONNECT）和普通 HTTP；上游可以是 HTTP 代理或 SOCKS5 代理（目标域名交给代理解析）；上游代理失败时依次尝试下一个，失败的代理冷却 60 秒。
 - **PAC 本地缓存**（默认开启）：PAC 地址下载不到时，改用上一次成功下载的副本，在线地址恢复后自动改回。
-- **PAC 走不通时阻止连接**（默认开启）：PAC 拿不到、没有设置，或 PAC 给出的代理全部连不上时，直接返回 `503`，不会悄悄改为直连；用系统通知提醒，并控制频率（首次立即提醒，之后至少间隔 10 分钟）。PAC 明确判定为 `DIRECT` 的地址照常直连。
+- **PAC 走不通时阻止连接**（默认开启）：PAC 拿不到、没有设置、没有给出本工具能用的路线（例如只写了不支持的代理类型），或 PAC 给出的代理全部连不上时，直接返回 `503`，不会悄悄改为直连；用系统通知提醒，并控制频率（首次立即提醒，之后至少间隔 10 分钟）。PAC 明确判定为 `DIRECT` 的地址照常直连；PAC 在候选里写了 `DIRECT`（例如 `PROXY a:8080; DIRECT`）时，前面的代理都连不上会按 PAC 的意思改为直连。
 - **接管前备份、关闭时按原样恢复**；发现接管值被其他程序改掉时，只记录日志并提醒，不会自动写回。
 
 ---
@@ -257,7 +259,8 @@ rm -rf ~/.claude-pac-proxy
 
 ## 已知限制
 
-- 不支持 SOCKS 上游代理（WinHTTP 本身也不支持），PAC 中的 SOCKS 条目会被跳过；不处理需要用户名密码的上游代理认证。
+- SOCKS 上游代理只支持“无需认证”的 SOCKS5；要求用户名密码的 SOCKS 代理、只支持 SOCKS4 的代理连不上（开启阻止时按“代理连不上”阻断）。HTTP 上游代理同样不处理用户名密码认证（`407`）。
+- Windows：PAC 交给系统的 WinHTTP 执行。较新的 Windows 11（实测 build 26300）只认得 `SOCKS host:port` 写法，会丢掉 `SOCKS5`、`SOCKS4` 写法；PAC 只给了这类写法的地址会按“没有可用路线”处理（开启阻止时阻断，不直连），同时还写了 `PROXY` 或 `DIRECT` 的，按剩下的条目走。据第三方测试，Windows 10 会保留这类写法，本工具也能识别（未在 Windows 10 上实测）。macOS 没有这个限制。
 - 普通 HTTP 请求每个连接只转发一个请求（统一改为 `Connection: close`）；HTTPS 隧道不受影响。
 - Windows：「自动检测设置」（WPAD）在公司网络之外可能会超时，本工具在后台检测并缓存结果，不会阻塞请求。
 - 程序没有正式的代码签名：Windows 可能被 SmartScreen 提示；macOS 版只有临时签名，未经 Apple 公证。
@@ -279,7 +282,7 @@ mac/            macOS 版（.NET 10 控制台程序），通过 <Compile Include
 build.cmd       Windows 版编译脚本
 ```
 
-两个版本共用的代码：本地代理 `LocalProxyServer`、路线接口 `IRouteResolver`、阻止提醒 `BlockMonitor`、接管接口 `ITakeoverMechanism` 与 `CliSettingsTakeover`、配置 `AppConfig`、日志、PAC 下载与缓存文件 `PacDownloader` / `PacCacheFiles`、JSON 读写 `JsonCodec`。
+两个版本共用的代码：本地代理 `LocalProxyServer`、SOCKS5 握手 `Socks5Handshake`、路线接口 `IRouteResolver`、阻止提醒 `BlockMonitor`、接管接口 `ITakeoverMechanism` 与 `CliSettingsTakeover`、配置 `AppConfig`、日志、PAC 下载与缓存文件 `PacDownloader` / `PacCacheFiles`、JSON 读写 `JsonCodec`。
 
 **共享代码必须保持 C# 5 语法**：Windows 版用系统自带的 csc（.NET Framework 4.8）编译，不支持字符串插值、`?.`、`out var` 等新语法；只在 .NET 10 下需要的代码写在 `#if NET` 分支里（参考 `JsonCodec`）。改动共享代码后，两边都要编译通过：
 

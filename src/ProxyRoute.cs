@@ -3,7 +3,7 @@ using System;
 namespace ClaudePacProxy
 {
     /// <summary>
-    /// 一条路线：直连，或经由某个上游代理
+    /// 一条路线：直连，或经由某个上游代理（HTTP 代理或 SOCKS 代理）
     /// </summary>
     /// <remarks>
     /// @author Yukun Bo
@@ -17,19 +17,47 @@ namespace ClaudePacProxy
         private const string DirectText = "DIRECT";
 
         /// <summary>
+        /// HTTP 代理路线的文字前缀，例如“PROXY host:port”
+        /// </summary>
+        private const string HttpProxyPrefix = "PROXY ";
+
+        /// <summary>
+        /// SOCKS 代理路线的文字前缀，例如“SOCKS5 host:port”（本程序按 SOCKS5 协议连接）
+        /// </summary>
+        private const string SocksProxyPrefix = "SOCKS5 ";
+
+        /// <summary>
         /// 构造路线
         /// </summary>
-        private ProxyRoute(bool isDirect, string host, int port)
+        private ProxyRoute(ProxyKind kind, string host, int port)
         {
-            IsDirect = isDirect;
+            Kind = kind;
             Host = host;
             Port = port;
         }
 
         /// <summary>
+        /// 路线类型
+        /// </summary>
+        public ProxyKind Kind { get; private set; }
+
+        /// <summary>
         /// 是否直连
         /// </summary>
-        public bool IsDirect { get; private set; }
+        public bool IsDirect
+        {
+            // 路线类型：直连
+            get { return Kind == ProxyKind.Direct; }
+        }
+
+        /// <summary>
+        /// 是否经 SOCKS 代理
+        /// </summary>
+        public bool IsSocks
+        {
+            // 路线类型：SOCKS 代理
+            get { return Kind == ProxyKind.Socks; }
+        }
 
         /// <summary>
         /// 上游代理主机（直连时为空）
@@ -46,15 +74,26 @@ namespace ClaudePacProxy
         /// </summary>
         public static ProxyRoute Direct()
         {
-            return new ProxyRoute(true, null, 0);
+            // 路线类型：直连
+            return new ProxyRoute(ProxyKind.Direct, null, 0);
         }
 
         /// <summary>
-        /// 创建上游代理路线
+        /// 创建 HTTP 代理路线
         /// </summary>
         public static ProxyRoute Proxy(string host, int port)
         {
-            return new ProxyRoute(false, host, port);
+            // 路线类型：HTTP 代理
+            return new ProxyRoute(ProxyKind.Http, host, port);
+        }
+
+        /// <summary>
+        /// 创建 SOCKS 代理路线
+        /// </summary>
+        public static ProxyRoute Socks(string host, int port)
+        {
+            // 路线类型：SOCKS 代理
+            return new ProxyRoute(ProxyKind.Socks, host, port);
         }
 
         /// <summary>
@@ -106,7 +145,7 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 文字表示，例如 DIRECT 或 PROXY host:port
+        /// 文字表示，例如 DIRECT、PROXY host:port 或 SOCKS5 host:port
         /// </summary>
         public override string ToString()
         {
@@ -114,7 +153,9 @@ namespace ClaudePacProxy
             {
                 return DirectText;
             }
-            return "PROXY " + HostPortParser.Format(Host, Port);
+            // SOCKS 代理与 HTTP 代理的文字前缀
+            string prefix = IsSocks ? SocksProxyPrefix : HttpProxyPrefix;
+            return prefix + HostPortParser.Format(Host, Port);
         }
     }
 }

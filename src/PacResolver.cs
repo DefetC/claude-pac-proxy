@@ -51,6 +51,16 @@ namespace ClaudePacProxy
         private const int ErrorCannotConnect = 12029;
 
         /// <summary>
+        /// PAC 没有给出可用路线时的补充说明（WinHTTP 会丢弃 SOCKS5、SOCKS4 等写法，无法知道具体丢了什么）
+        /// </summary>
+        private const string NoUsableRouteDetail = "结果为空，或只有 WinHTTP 不认得的写法，例如 SOCKS5、SOCKS4";
+
+        /// <summary>
+        /// 等待一次 PAC 查询结果的最长时间（毫秒）：下载脚本的超时再留出执行脚本的余量
+        /// </summary>
+        private const int PacQueryTimeoutMs = AppConstants.PacDownloadTimeoutMs * 2;
+
+        /// <summary>
         /// 保护 WinHTTP 会话句柄的锁
         /// </summary>
         private readonly object sessionLock = new object();
@@ -81,6 +91,11 @@ namespace ClaudePacProxy
         /// 执行 PAC 用的 WinHTTP 会话句柄
         /// </summary>
         private IntPtr session = IntPtr.Zero;
+
+        /// <summary>
+        /// 执行 PAC 的查询器（WinHttpGetProxyForUrlEx，在会话锁内使用）
+        /// </summary>
+        private readonly WinHttpProxyQuery proxyQuery = new WinHttpProxyQuery();
 
         /// <summary>
         /// 是否需要重建 WinHTTP 会话（设置变化后丢弃 WinHTTP 缓存的旧脚本）
@@ -337,6 +352,7 @@ namespace ClaudePacProxy
                     NativeMethods.WinHttpCloseHandle(session);
                     session = IntPtr.Zero;
                 }
+                proxyQuery.Dispose();
             }
             pacCache.Dispose();
         }
@@ -363,7 +379,8 @@ namespace ClaudePacProxy
                 string wpadUrl = GetWpadPacUrl();
                 if (wpadUrl != null && TryEvaluateWithCache(wpadUrl, url, out routes, out error))
                 {
-                    return new ResolveResult(routes, "自动检测PAC");
+                    // 一条可用路线都没有时按“PAC 走不通”处理
+                    return ResolveResult.FromPacRoutes(routes, "自动检测PAC", NoUsableRouteDetail);
                 }
             }
 
@@ -372,7 +389,8 @@ namespace ClaudePacProxy
             {
                 if (TryEvaluateScript(config.ScriptUrl, url, "PAC脚本", out routes, out source, out error))
                 {
-                    return new ResolveResult(routes, source);
+                    // 一条可用路线都没有时按“PAC 走不通”处理
+                    return ResolveResult.FromPacRoutes(routes, source, NoUsableRouteDetail);
                 }
                 RecordPacError(error);
                 // PAC 不可用时判定结果只短暂缓存
@@ -418,7 +436,8 @@ namespace ClaudePacProxy
             string error;
             if (TryEvaluateScript(pacUrl, url, "固定PAC", out routes, out source, out error))
             {
-                return new ResolveResult(routes, source);
+                // 一条可用路线都没有时按“PAC 走不通”处理
+                return ResolveResult.FromPacRoutes(routes, source, NoUsableRouteDetail);
             }
             RecordPacError(error);
             // PAC 不可用时判定结果只短暂缓存
@@ -556,7 +575,7 @@ namespace ClaudePacProxy
             lock (sessionLock)
             {
                 EnsureSession();
-                success = EvaluatePac(session, pacUrl, url, out routes, out errorCode, out error);
+                success = EvaluatePac(proxyQuery, session, pacUrl, url, out routes, out errorCode, out error);
             }
             if (!success && IsScriptUnavailableError(errorCode))
             {
@@ -587,12 +606,12 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 打开 WinHTTP 会话：以“不使用代理”的方式打开，保证下载 PAC 时直连
+        /// 打开 WinHTTP 会话：以“不使用代理”的方式打开，保证下载 PAC 时直连；异步模式供 WinHttpGetProxyForUrlEx 使用
         /// </summary>
         private static IntPtr OpenSession()
         {
-            // 不使用代理的访问类型
-            IntPtr handle = NativeMethods.WinHttpOpen(AppConstants.UserAgent, NativeMethods.WINHTTP_ACCESS_TYPE_NO_PROXY, null, null, 0);
+            // 不使用代理的访问类型、异步模式
+            IntPtr handle = NativeMethods.WinHttpOpen(AppConstants.UserAgent, NativeMethods.WINHTTP_ACCESS_TYPE_NO_PROXY, null, null, NativeMethods.WINHTTP_FLAG_ASYNC);
             if (handle == IntPtr.Zero)
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "打开 WinHTTP 会话失败");
@@ -604,87 +623,23 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 调用 WinHTTP 执行 PAC，得到候选路线
+        /// 调用 WinHTTP 执行 PAC，得到候选路线（可能为空列表，表示 PAC 没有给出本程序能用的条目）
         /// </summary>
-        private static bool EvaluatePac(IntPtr winHttpSession, string pacUrl, string url, out List<ProxyRoute> routes, out int errorCode, out string error)
+        private static bool EvaluatePac(WinHttpProxyQuery query, IntPtr winHttpSession, string pacUrl, string url, out List<ProxyRoute> routes, out int errorCode, out string error)
         {
-            routes = null;
-            errorCode = 0;
             error = null;
             WinHttpAutoProxyOptions options = new WinHttpAutoProxyOptions();
             // 使用指定的 PAC 脚本地址
             options.dwFlags = NativeMethods.WINHTTP_AUTOPROXY_CONFIG_URL;
             options.lpszAutoConfigUrl = pacUrl;
             options.fAutoLogonIfChallenged = true;
-            WinHttpProxyInfo info;
-            if (!NativeMethods.WinHttpGetProxyForUrl(winHttpSession, url, ref options, out info))
+            // 等待一次 PAC 查询结果的最长时间
+            if (!query.Evaluate(winHttpSession, options, url, PacQueryTimeoutMs, out routes, out errorCode))
             {
-                errorCode = Marshal.GetLastWin32Error();
                 error = "执行 PAC 失败（" + pacUrl + "）：" + DescribeWinHttpError(errorCode);
                 return false;
             }
-            string proxyList = TakeGlobalString(info.lpszProxy);
-            TakeGlobalString(info.lpszProxyBypass);
-            routes = ParsePacProxyList(info.dwAccessType, proxyList);
             return true;
-        }
-
-        /// <summary>
-        /// 解析 WinHTTP 返回的代理列表
-        /// </summary>
-        private static List<ProxyRoute> ParsePacProxyList(int accessType, string proxyList)
-        {
-            List<ProxyRoute> routes = new List<ProxyRoute>();
-            // WinHTTP 访问类型为“不使用代理”时表示 PAC 判定直连
-            if (accessType == NativeMethods.WINHTTP_ACCESS_TYPE_NO_PROXY || string.IsNullOrWhiteSpace(proxyList))
-            {
-                routes.Add(ProxyRoute.Direct());
-                return routes;
-            }
-            foreach (string item in proxyList.Split(new char[] { ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                // 跳过可能出现的 PROXY/HTTP/HTTPS 关键字
-                if (IsProxyKeyword(item))
-                {
-                    continue;
-                }
-                // 代理未写端口时默认 80
-                ProxyRoute route = ProxyRoute.TryParse(item, AppConstants.DefaultHttpPort);
-                if (route != null && !ContainsRoute(routes, route))
-                {
-                    routes.Add(route);
-                }
-            }
-            if (routes.Count == 0)
-            {
-                routes.Add(ProxyRoute.Direct());
-            }
-            return routes;
-        }
-
-        /// <summary>
-        /// 判断是否为 PAC 结果中的关键字
-        /// </summary>
-        private static bool IsProxyKeyword(string item)
-        {
-            return string.Equals(item, "PROXY", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(item, "HTTP", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(item, "HTTPS", StringComparison.OrdinalIgnoreCase);
-        }
-
-        /// <summary>
-        /// 判断列表中是否已包含相同路线
-        /// </summary>
-        private static bool ContainsRoute(List<ProxyRoute> routes, ProxyRoute route)
-        {
-            foreach (ProxyRoute existing in routes)
-            {
-                if (string.Equals(existing.Key, route.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
@@ -765,15 +720,16 @@ namespace ClaudePacProxy
                 return null;
             }
             string url = TakeGlobalString(urlPointer);
-            // 使用独立的会话验证，避免长时间占用主会话
+            // 使用独立的会话与查询器验证，避免长时间占用主会话
             IntPtr probeSession = OpenSession();
+            WinHttpProxyQuery probeQuery = new WinHttpProxyQuery();
             try
             {
                 List<ProxyRoute> routes;
                 int errorCode;
                 string error;
                 // 用测试地址实际执行一次，确认 PAC 能下载并执行
-                if (EvaluatePac(probeSession, url, AppConstants.WpadVerifyUrl, out routes, out errorCode, out error))
+                if (EvaluatePac(probeQuery, probeSession, url, AppConstants.WpadVerifyUrl, out routes, out errorCode, out error))
                 {
                     AppLogger.Info("自动检测（WPAD）：发现可用的 PAC " + url);
                     return url;
@@ -784,6 +740,7 @@ namespace ClaudePacProxy
             finally
             {
                 NativeMethods.WinHttpCloseHandle(probeSession);
+                probeQuery.Dispose();
             }
         }
 

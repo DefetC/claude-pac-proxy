@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS 集成测试：在 GitHub Actions 的 macOS 机器上实际运行 claude-pac-proxy，覆盖
-#   CFNetwork 执行 PAC、本地代理转发、PAC 走不通时阻止、本地缓存兜底、两种接管方式、
+#   CFNetwork 执行 PAC、本地代理转发、PAC 走不通时阻止、SOCKS5 上游代理、本地缓存兜底、两种接管方式、
 #   Claude Code CLI 端到端（确认它真的按接管设置把请求交给本地代理）、launchd 后台服务、恢复默认。
 # 用法：bash mac/tests/ci-test.sh <claude-pac-proxy 可执行文件>
 # 作者：Yukun Bo
@@ -18,9 +18,15 @@ mkdir -p "${CLAUDE_CONFIG_DIR}" "${WORK}/www"
 PROXY_PORT=18080
 PAC_PORT=18970
 PAC_URL="http://127.0.0.1:${PAC_PORT}/proxy.pac"
+# 测试用 SOCKS5 服务端口：无需认证、要求认证
+SOCKS_PORT=18971
+SOCKS_AUTH_PORT=18972
+SOCKS_LOG="${WORK}/socks5.log"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAILS=0
 DAEMON_PID=""
 PAC_PID=""
+SOCKS_PIDS=""
 
 pass() { echo "✅ $1"; }
 fail() { echo "❌ $1"; FAILS=$((FAILS + 1)); }
@@ -65,6 +71,23 @@ start_pac_server() {
 
 stop_pac_server() { [ -n "${PAC_PID}" ] && kill "${PAC_PID}" 2>/dev/null; wait "${PAC_PID}" 2>/dev/null; PAC_PID=""; }
 
+# 启动两个测试用 SOCKS5 服务：一个无需认证（记录每个连接请求），一个要求认证
+start_socks_servers() {
+  python3 "${SCRIPT_DIR}/socks5_test_server.py" "${SOCKS_PORT}" "${SOCKS_LOG}" >/dev/null 2>&1 &
+  SOCKS_PIDS="$!"
+  python3 "${SCRIPT_DIR}/socks5_test_server.py" "${SOCKS_AUTH_PORT}" "${WORK}/socks5-auth.log" --require-auth >/dev/null 2>&1 &
+  SOCKS_PIDS="${SOCKS_PIDS} $!"
+  local i
+  for i in $(seq 1 50); do nc -z 127.0.0.1 "${SOCKS_PORT}" 2>/dev/null && nc -z 127.0.0.1 "${SOCKS_AUTH_PORT}" 2>/dev/null && return 0; sleep 0.2; done
+  return 1
+}
+
+stop_socks_servers() { local p; for p in ${SOCKS_PIDS}; do kill "${p}" 2>/dev/null; wait "${p}" 2>/dev/null; done; SOCKS_PIDS=""; }
+
+# SOCKS5 服务日志从第 N 行之后的新内容
+socks_log_lines() { wc -l < "${SOCKS_LOG}" 2>/dev/null | tr -d ' ' || echo 0; }
+socks_log_since() { tail -n +"$(( $1 + 1 ))" "${SOCKS_LOG}" 2>/dev/null || true; }
+
 start_daemon() {
   "${BIN}" run >>"${WORK}/daemon.out" 2>&1 &
   DAEMON_PID=$!
@@ -91,6 +114,7 @@ run_claude() {
 cleanup() {
   stop_daemon >/dev/null 2>&1
   stop_pac_server >/dev/null 2>&1
+  stop_socks_servers >/dev/null 2>&1
   "${BIN}" restore --yes >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -100,6 +124,12 @@ function FindProxyForURL(url, host) {
   if (host == "example.com" || dnsDomainIs(host, ".example.com")) return "DIRECT";
   if (host == "blocked.example.net") return "PROXY 127.0.0.1:9";
   if (host == "multi.example.org") return "PROXY 10.255.255.1:3128; PROXY 10.255.255.2:8080; DIRECT";
+  if (host == "www.example.org") return "SOCKS5 127.0.0.1:18971";
+  if (host == "www.example.net") return "SOCKS 127.0.0.1:18971";
+  if (host == "socks-dead.example.org") return "SOCKS5 127.0.0.1:9";
+  if (host == "socks-auth.example.org") return "SOCKS5 127.0.0.1:18972";
+  if (host == "socks-then-direct.example.org") return "SOCKS5 127.0.0.1:9; DIRECT";
+  if (host == "bogus.example.org") return "BOGUS 1.2.3.4:9";
   if (shExpMatch(host, "*.anthropic.com") || host == "claude.ai") return "DIRECT";
   return "DIRECT";
 }
@@ -135,6 +165,27 @@ if [ "${CODE}" != "503" ]; then pass "关闭阻止后改为兜底直连（CONNEC
 "${BIN}" block on >/dev/null; sleep 3
 expect_contains "status 显示阻止次数" "$("${BIN}" status 2>&1)" "阻止"
 if grep -qF "显示系统通知失败" "$(log_file)"; then fail "阻止提醒的系统通知调用失败"; else pass "阻止提醒的系统通知调用成功"; fi
+
+section "SOCKS 代理"
+start_socks_servers && pass "测试用 SOCKS5 服务已启动" || fail "测试用 SOCKS5 服务没有启动"
+expect_contains "resolve：SOCKS5 写法" "$("${BIN}" resolve https://www.example.org/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
+expect_contains "resolve：SOCKS 写法" "$("${BIN}" resolve https://www.example.net/ 2>&1)" "固定PAC → SOCKS5 127.0.0.1:${SOCKS_PORT}"
+expect_contains "resolve：SOCKS 之后的 DIRECT 保留" "$("${BIN}" resolve https://socks-then-direct.example.org/ 2>&1)" "SOCKS5 127.0.0.1:9; DIRECT"
+expect_contains "resolve：只有不认得的写法 → 没有可用路线" "$("${BIN}" resolve https://bogus.example.org/ 2>&1)" "没有给出本程序能用的路线"
+START=$(socks_log_lines)
+expect_equal "经 SOCKS5 代理访问 HTTPS（隧道）" "$(via_proxy https://www.example.org/)" "200/200"
+expect_contains "SOCKS5 服务收到域名形式的目标（由代理解析）" "$(socks_log_since "${START}")" "CONNECT www.example.org:443 atyp=3"
+START=$(socks_log_lines)
+CODE="$(curl -s -o /dev/null --max-time 20 -x "http://127.0.0.1:${PROXY_PORT}" -w '%{http_code}' http://www.example.org/)"
+expect_equal "经 SOCKS5 代理访问普通 HTTP" "${CODE}" "200"
+expect_contains "SOCKS5 服务收到 80 端口的目标" "$(socks_log_since "${START}")" "CONNECT www.example.org:80 atyp=3"
+expect_equal "PAC 的 SOCKS 写法同样可用" "$(via_proxy https://www.example.net/)" "200/200"
+expect_equal "SOCKS 代理连不上 → 503" "$(via_proxy https://socks-dead.example.org/ | cut -d/ -f2)" "503"
+expect_equal "SOCKS 代理要求认证 → 503" "$(via_proxy https://socks-auth.example.org/ | cut -d/ -f2)" "503"
+expect_contains "日志说明 SOCKS 代理要求认证" "$(cat "$(log_file)")" "SOCKS5 代理要求认证"
+expect_equal "只有不认得的写法 + 开启阻止 → 503（不悄悄直连）" "$(via_proxy https://bogus.example.org/ | cut -d/ -f2)" "503"
+expect_contains "日志记录没有可用路线而阻止" "$(cat "$(log_file)")" "没有给出本程序能用的路线"
+stop_socks_servers
 
 section "本地缓存兜底"
 stop_daemon; stop_pac_server

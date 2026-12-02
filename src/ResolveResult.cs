@@ -32,7 +32,7 @@ namespace ClaudePacProxy
         public string Source { get; private set; }
 
         /// <summary>
-        /// 是否因为 PAC 走不通（拿不到、没设置、Windows 未配置代理）才判定为直连；
+        /// 是否因为 PAC 走不通（拿不到、没设置、Windows 未配置代理、没有给出可用路线）才判定为直连；
         /// 开启“PAC 走不通时阻止连接”时，这类结果会被阻止
         /// </summary>
         public bool PacUnavailable
@@ -63,6 +63,27 @@ namespace ClaudePacProxy
             ResolveResult result = DirectBecause(reason + "，直连");
             result.UnavailableReason = reason;
             return result;
+        }
+
+        /// <summary>
+        /// 由 PAC 的执行结果创建判定结果：有可用路线时照常返回；
+        /// 一条可用路线都没有（PAC 只给了本程序不支持的写法，或结果为空）时按“PAC 走不通”处理，开启阻止时不会悄悄直连
+        /// </summary>
+        /// <param name="routes">PAC 给出的可用路线，可以为空列表</param>
+        /// <param name="source">判定来源，例如“固定PAC”</param>
+        /// <param name="detail">没有可用路线时的补充说明，例如被跳过的条目；没有时传 null</param>
+        public static ResolveResult FromPacRoutes(List<ProxyRoute> routes, string source, string detail)
+        {
+            if (routes != null && routes.Count > 0)
+            {
+                return new ResolveResult(routes, source);
+            }
+            string reason = source + "没有给出本程序能用的路线";
+            if (!string.IsNullOrEmpty(detail))
+            {
+                reason += "（" + detail + "）";
+            }
+            return PacUnavailableBecause(reason);
         }
 
         /// <summary>

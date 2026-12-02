@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 namespace ClaudePacProxy
 {
     /// <summary>
-    /// 用 macOS 自带的 CFNetwork 执行 PAC 脚本，把结果转成候选路线。
+    /// 用 macOS 自带的 CFNetwork 执行 PAC 脚本，把结果转成候选路线（直连、HTTP 代理、SOCKS 代理）。
     /// 同一时间只执行一个脚本（CFNetwork 的脚本引擎不保证并发安全），单次执行有超时，防止脚本死循环卡住请求。
-    /// SOCKS 代理与本程序不支持的类型会被跳过（与 Windows 版一致）。
+    /// 本程序不支持的类型会被跳过并记下来；一条可用路线都没有时返回空列表，由调用方按“PAC 走不通”处理。
     /// </summary>
     /// <remarks>
     /// @author Yukun Bo
@@ -53,6 +53,11 @@ namespace ClaudePacProxy
         private readonly string typeHttps;
 
         /// <summary>
+        /// 代理类型取值：SOCKS 代理（PAC 中的 SOCKS、SOCKS5 等条目）
+        /// </summary>
+        private readonly string typeSocks;
+
+        /// <summary>
         /// 加载 CFNetwork 并读取代理字典用到的常量；不在 macOS 上运行时抛出异常
         /// </summary>
         public CfNetworkPacEvaluator()
@@ -64,13 +69,19 @@ namespace ClaudePacProxy
             typeNone = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.ReadConstant(library, "kCFProxyTypeNone"));
             typeHttp = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.ReadConstant(library, "kCFProxyTypeHTTP"));
             typeHttps = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.ReadConstant(library, "kCFProxyTypeHTTPS"));
+            typeSocks = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.ReadConstant(library, "kCFProxyTypeSOCKS"));
         }
 
         /// <summary>
-        /// 执行 PAC：成功时返回候选路线（至少一条），失败时返回 null 并给出原因
+        /// 执行 PAC：成功时返回候选路线（可能为空列表，表示没有本程序能用的条目），失败时返回 null 并给出原因
         /// </summary>
-        public List<ProxyRoute> Evaluate(string script, string url, out string error)
+        /// <param name="script">PAC 脚本内容</param>
+        /// <param name="url">要判定的请求地址</param>
+        /// <param name="skipped">被跳过的不支持条目的描述；没有时为 null</param>
+        /// <param name="error">失败原因</param>
+        public List<ProxyRoute> Evaluate(string script, string url, out string skipped, out string error)
         {
+            skipped = null;
             // 执行一次 PAC 的最长时间
             int timeoutMs = MacConstants.PacEvaluateTimeoutMs;
             if (!Monitor.TryEnter(evaluateLock, timeoutMs))
@@ -81,13 +92,15 @@ namespace ClaudePacProxy
             try
             {
                 string innerError = null;
-                Task<List<ProxyRoute>> task = Task.Run(() => EvaluateCore(script, url, out innerError));
+                string innerSkipped = null;
+                Task<List<ProxyRoute>> task = Task.Run(() => EvaluateCore(script, url, out innerSkipped, out innerError));
                 if (!task.Wait(timeoutMs))
                 {
                     error = "执行 PAC 超时（超过 " + timeoutMs + " 毫秒）";
                     return null;
                 }
                 error = innerError;
+                skipped = innerSkipped;
                 return task.Result;
             }
             catch (Exception ex)
@@ -105,8 +118,9 @@ namespace ClaudePacProxy
         /// <summary>
         /// 调用 CFNetworkCopyProxiesForAutoConfigurationScript 并解析结果
         /// </summary>
-        private List<ProxyRoute> EvaluateCore(string script, string url, out string error)
+        private List<ProxyRoute> EvaluateCore(string script, string url, out string skipped, out string error)
         {
+            skipped = null;
             IntPtr cfScript = IntPtr.Zero;
             IntPtr cfUrlString = IntPtr.Zero;
             IntPtr cfUrl = IntPtr.Zero;
@@ -129,7 +143,7 @@ namespace ClaudePacProxy
                     return null;
                 }
                 error = null;
-                return ParseProxies(proxies);
+                return ParseProxies(proxies, out skipped);
             }
             finally
             {
@@ -142,11 +156,13 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 把 CFNetwork 返回的代理字典数组转成候选路线；没有任何可用条目时视为直连
+        /// 把 CFNetwork 返回的代理字典数组转成候选路线；本程序不支持的条目跳过并记入 skipped。
+        /// 一条可用路线都没有时返回空列表（不再当作直连），由调用方按“PAC 走不通”处理
         /// </summary>
-        private List<ProxyRoute> ParseProxies(IntPtr proxies)
+        private List<ProxyRoute> ParseProxies(IntPtr proxies, out string skipped)
         {
             List<ProxyRoute> routes = new List<ProxyRoute>();
+            List<string> skippedItems = new List<string>();
             nint count = CoreFoundationInterop.CFArrayGetCount(proxies);
             for (nint i = 0; i < count; i++)
             {
@@ -157,24 +173,27 @@ namespace ClaudePacProxy
                     routes.Add(ProxyRoute.Direct());
                     continue;
                 }
-                if (type != typeHttp && type != typeHttps)
-                {
-                    // SOCKS 等类型本程序不支持，跳过（与 Windows 版一致）
-                    continue;
-                }
                 string host = CoreFoundationInterop.ToManagedString(CoreFoundationInterop.CFDictionaryGetValue(entry, hostKey));
-                if (string.IsNullOrWhiteSpace(host))
+                int? port = CoreFoundationInterop.ToInt32(CoreFoundationInterop.CFDictionaryGetValue(entry, portKey));
+                bool isSocks = type == typeSocks;
+                if ((type != typeHttp && type != typeHttps && !isSocks) || string.IsNullOrWhiteSpace(host))
                 {
+                    // 本程序不支持的类型，或缺少主机名的条目
+                    skippedItems.Add(type + " " + (host ?? "（无主机名）") + (port.HasValue ? ":" + port.Value : string.Empty));
                     continue;
                 }
-                // PAC 未写端口时按 HTTP 默认端口
-                int port = CoreFoundationInterop.ToInt32(CoreFoundationInterop.CFDictionaryGetValue(entry, portKey)) ?? AppConstants.DefaultHttpPort;
-                routes.Add(ProxyRoute.Proxy(host, port));
+                if (isSocks)
+                {
+                    // PAC 未写端口时按 SOCKS 默认端口
+                    routes.Add(ProxyRoute.Socks(host, port ?? AppConstants.DefaultSocksPort));
+                }
+                else
+                {
+                    // PAC 未写端口时按 HTTP 默认端口
+                    routes.Add(ProxyRoute.Proxy(host, port ?? AppConstants.DefaultHttpPort));
+                }
             }
-            if (routes.Count == 0)
-            {
-                routes.Add(ProxyRoute.Direct());
-            }
+            skipped = skippedItems.Count > 0 ? "跳过不支持的条目：" + string.Join("；", skippedItems) : null;
             return routes;
         }
 

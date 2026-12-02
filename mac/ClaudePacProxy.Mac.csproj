@@ -53,9 +53,11 @@
     <Compile Include="../src/PacCacheFiles.cs" Link="Shared/PacCacheFiles.cs" />
     <Compile Include="../src/PacDownloader.cs" Link="Shared/PacDownloader.cs" />
     <Compile Include="../src/ProxyEnvJson.cs" Link="Shared/ProxyEnvJson.cs" />
+    <Compile Include="../src/ProxyKind.cs" Link="Shared/ProxyKind.cs" />
     <Compile Include="../src/ProxyRoute.cs" Link="Shared/ProxyRoute.cs" />
     <Compile Include="../src/ProxyStats.cs" Link="Shared/ProxyStats.cs" />
     <Compile Include="../src/ResolveResult.cs" Link="Shared/ResolveResult.cs" />
+    <Compile Include="../src/Socks5Handshake.cs" Link="Shared/Socks5Handshake.cs" />
     <Compile Include="../src/TakeoverKind.cs" Link="Shared/TakeoverKind.cs" />
     <Compile Include="../src/TaskHelper.cs" Link="Shared/TaskHelper.cs" />
     <Compile Include="../src/UpstreamConnection.cs" Link="Shared/UpstreamConnection.cs" />

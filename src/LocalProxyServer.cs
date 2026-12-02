@@ -338,7 +338,9 @@ namespace ClaudePacProxy
             using (TcpClient upstreamClient = upstream.Client)
             {
                 NetworkStream upstreamStream = upstreamClient.GetStream();
-                byte[] forwardHead = BuildForwardHead(head, method, target, uri, version, upstream.Route.IsDirect);
+                // 直连或经 SOCKS 代理时，连接的另一端就是目标服务器，请求行要改用相对路径
+                bool originForm = upstream.Route.IsDirect || upstream.Route.IsSocks;
+                byte[] forwardHead = BuildForwardHead(head, method, target, uri, version, originForm);
                 await upstreamStream.WriteAsync(forwardHead, 0, forwardHead.Length);
                 if (head.ExtraLength > 0)
                 {
@@ -350,15 +352,15 @@ namespace ClaudePacProxy
         }
 
         /// <summary>
-        /// 生成转发给上游的请求头：直连时改为相对路径，并统一改为短连接
+        /// 生成转发给上游的请求头：直接发给目标服务器（直连或经 SOCKS 代理）时改为相对路径，并统一改为短连接
         /// </summary>
-        private static byte[] BuildForwardHead(HttpHeadBlock head, string method, string target, Uri uri, string version, bool direct)
+        private static byte[] BuildForwardHead(HttpHeadBlock head, string method, string target, Uri uri, string version, bool originForm)
         {
             StringBuilder builder = new StringBuilder();
             string requestTarget = target;
-            if (direct)
+            if (originForm)
             {
-                // 直连目标服务器时，请求行使用相对路径（直接截取原始地址，避免重新编码）
+                // 直接发给目标服务器时，请求行使用相对路径（直接截取原始地址，避免重新编码）
                 int slash = target.IndexOf('/', HttpUrlPrefix.Length);
                 requestTarget = slash >= 0 ? target.Substring(slash) : "/";
             }
@@ -428,7 +430,12 @@ namespace ClaudePacProxy
                     else
                     {
                         upstream = await ConnectTcpAsync(route.Host, route.Port);
-                        if (tunnel)
+                        if (route.IsSocks)
+                        {
+                            // SOCKS 代理：握手成功后连接直通目标服务器，HTTPS 隧道与普通 HTTP 请求都用这条连接
+                            await Socks5Handshake.ConnectAsync(upstream.GetStream(), host, port);
+                        }
+                        else if (tunnel)
                         {
                             result.Leftover = await EstablishTunnelAsync(upstream.GetStream(), host, port);
                         }

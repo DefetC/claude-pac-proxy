@@ -89,6 +89,51 @@ namespace ClaudePacProxy
         internal const int WINHTTP_AUTOPROXY_CONFIG_URL = 0x2;
 
         /// <summary>
+        /// WinHTTP 会话标志：异步模式（WinHttpGetProxyForUrlEx 要求）
+        /// </summary>
+        internal const int WINHTTP_FLAG_ASYNC = 0x10000000;
+
+        /// <summary>
+        /// WinHTTP 回调通知：请求出错
+        /// </summary>
+        internal const uint WINHTTP_CALLBACK_STATUS_REQUEST_ERROR = 0x00200000;
+
+        /// <summary>
+        /// WinHTTP 回调通知：WinHttpGetProxyForUrlEx 执行完成
+        /// </summary>
+        internal const uint WINHTTP_CALLBACK_STATUS_GETPROXYFORURL_COMPLETE = 0x01000000;
+
+        /// <summary>
+        /// 设置回调失败时 WinHttpSetStatusCallback 的返回值
+        /// </summary>
+        internal static readonly IntPtr WINHTTP_INVALID_STATUS_CALLBACK = new IntPtr(-1);
+
+        /// <summary>
+        /// 异步操作已开始、结果稍后经回调通知
+        /// </summary>
+        internal const int ERROR_IO_PENDING = 997;
+
+        /// <summary>
+        /// WinHTTP 错误码：超时
+        /// </summary>
+        internal const int ERROR_WINHTTP_TIMEOUT = 12002;
+
+        /// <summary>
+        /// 代理类型：HTTP 代理（PAC 中的 PROXY、HTTP）
+        /// </summary>
+        internal const int INTERNET_SCHEME_HTTP = 1;
+
+        /// <summary>
+        /// 代理类型：PAC 中的 HTTPS 条目
+        /// </summary>
+        internal const int INTERNET_SCHEME_HTTPS = 2;
+
+        /// <summary>
+        /// 代理类型：SOCKS 代理（较新的 Windows 11 只认得 PAC 中的 SOCKS 写法，SOCKS4、SOCKS5 写法会被 WinHTTP 丢弃）
+        /// </summary>
+        internal const int INTERNET_SCHEME_SOCKS = 4;
+
+        /// <summary>
         /// WinHTTP 自动检测方式：通过 DHCP 发现 PAC
         /// </summary>
         internal const int WINHTTP_AUTO_DETECT_TYPE_DHCP = 0x1;
@@ -134,10 +179,34 @@ namespace ClaudePacProxy
         internal static extern bool WinHttpSetTimeouts(IntPtr hInternet, int nResolveTimeout, int nConnectTimeout, int nSendTimeout, int nReceiveTimeout);
 
         /// <summary>
-        /// 按 PAC 脚本计算指定地址应使用的代理
+        /// 创建代理查询句柄（供 WinHttpGetProxyForUrlEx 使用，会话须为异步模式）
         /// </summary>
-        [DllImport("winhttp.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        internal static extern bool WinHttpGetProxyForUrl(IntPtr hSession, string lpcwszUrl, ref WinHttpAutoProxyOptions pAutoProxyOptions, out WinHttpProxyInfo pProxyInfo);
+        [DllImport("winhttp.dll")]
+        internal static extern int WinHttpCreateProxyResolver(IntPtr hSession, out IntPtr phResolver);
+
+        /// <summary>
+        /// 按 PAC 脚本计算指定地址应使用的代理（异步，结果逐条带类型，经 WinHttpGetProxyResult 读取）
+        /// </summary>
+        [DllImport("winhttp.dll", CharSet = CharSet.Unicode)]
+        internal static extern int WinHttpGetProxyForUrlEx(IntPtr hResolver, string pcwszUrl, ref WinHttpAutoProxyOptions pAutoProxyOptions, IntPtr pContext);
+
+        /// <summary>
+        /// 读取 WinHttpGetProxyForUrlEx 的结果
+        /// </summary>
+        [DllImport("winhttp.dll")]
+        internal static extern int WinHttpGetProxyResult(IntPtr hResolver, out WinHttpProxyResult pProxyResult);
+
+        /// <summary>
+        /// 释放 WinHttpGetProxyResult 返回的结果
+        /// </summary>
+        [DllImport("winhttp.dll")]
+        internal static extern void WinHttpFreeProxyResult(ref WinHttpProxyResult pProxyResult);
+
+        /// <summary>
+        /// 设置 WinHTTP 句柄的状态回调
+        /// </summary>
+        [DllImport("winhttp.dll", SetLastError = true)]
+        internal static extern IntPtr WinHttpSetStatusCallback(IntPtr hInternet, WinHttpStatusCallback lpfnInternetCallback, uint dwNotificationFlags, IntPtr dwReserved);
 
         /// <summary>
         /// 自动检测（WPAD）PAC 脚本地址
@@ -271,24 +340,76 @@ namespace ClaudePacProxy
     }
 
     /// <summary>
-    /// WinHTTP 代理计算结果（对应 WINHTTP_PROXY_INFO）
+    /// WinHTTP 状态回调（对应 WINHTTP_STATUS_CALLBACK）
+    /// </summary>
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    internal delegate void WinHttpStatusCallback(IntPtr hInternet, IntPtr dwContext, uint dwInternetStatus, IntPtr lpvStatusInformation, uint dwStatusInformationLength);
+
+    /// <summary>
+    /// WinHttpGetProxyForUrlEx 的结果（对应 WINHTTP_PROXY_RESULT）
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal struct WinHttpProxyInfo
+    internal struct WinHttpProxyResult
     {
         /// <summary>
-        /// 访问类型
+        /// 条目个数
         /// </summary>
-        public int dwAccessType;
+        public int cEntries;
 
         /// <summary>
-        /// 代理列表字符串指针
+        /// 条目数组指针
         /// </summary>
-        public IntPtr lpszProxy;
+        public IntPtr pEntries;
+    }
+
+    /// <summary>
+    /// WinHttpGetProxyForUrlEx 结果中的一个条目（对应 WINHTTP_PROXY_RESULT_ENTRY）
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WinHttpProxyResultEntry
+    {
+        /// <summary>
+        /// 是否经代理；为 false 时表示直连
+        /// </summary>
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fProxy;
 
         /// <summary>
-        /// 例外列表字符串指针
+        /// 是否属于例外地址
         /// </summary>
-        public IntPtr lpszProxyBypass;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fBypass;
+
+        /// <summary>
+        /// 代理类型（INTERNET_SCHEME_*）
+        /// </summary>
+        public int ProxyScheme;
+
+        /// <summary>
+        /// 代理主机名字符串指针
+        /// </summary>
+        public IntPtr pwszProxy;
+
+        /// <summary>
+        /// 代理端口
+        /// </summary>
+        public ushort ProxyPort;
+    }
+
+    /// <summary>
+    /// 异步请求出错时回调携带的信息（对应 WINHTTP_ASYNC_RESULT）
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WinHttpAsyncResult
+    {
+        /// <summary>
+        /// 出错的接口编号
+        /// </summary>
+        public IntPtr dwResult;
+
+        /// <summary>
+        /// 错误码
+        /// </summary>
+        public int dwError;
     }
 }
