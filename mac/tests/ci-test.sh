@@ -139,7 +139,7 @@ function FindProxyForURL(url, host) {
 EOF
 
 section "基础"
-expect_contains "version" "$("${BIN}" version)" "claude-pac-proxy 1.1.0"
+expect_contains "version" "$("${BIN}" version)" "claude-pac-proxy 1.2.0"
 start_pac_server || fail "测试用 PAC 服务没有启动"
 
 section "设置与测试 PAC 地址（CFNetwork 执行 PAC）"

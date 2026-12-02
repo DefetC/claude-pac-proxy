@@ -15,7 +15,7 @@ namespace ClaudePacProxy
         /// <summary>
         /// macOS 版版本号
         /// </summary>
-        public const string MacVersion = "1.1.0";
+        public const string MacVersion = "1.2.0";
 
         /// <summary>
         /// 命令名（安装后在终端中输入的名字）
